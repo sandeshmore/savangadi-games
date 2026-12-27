@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#173f35" />
+  <title>Savangadi · Gulam Chor</title>
+  <!-- Relative URLs only: GitHub Pages serves this under /<repo>/, so
+       root-absolute paths would escape the site. Trystero dists are vendored
+       under vendor/ (pinned by package-lock.json) — no npm install needed. -->
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <script type="importmap">
+    {
+      "imports": {
+        "trystero": "./vendor/trystero/dist/index.mjs",
+        "@trystero-p2p/nostr": "./vendor/@trystero-p2p/nostr/dist/index.mjs",
+        "@trystero-p2p/torrent": "./vendor/@trystero-p2p/torrent/dist/index.mjs",
+        "@trystero-p2p/core": "./vendor/@trystero-p2p/core/dist/index.mjs",
+        "@noble/secp256k1": "./vendor/@noble/secp256k1-index.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="toasts"></div>
+  <script>
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
+    }
+  </script>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
