@@ -329,6 +329,8 @@ export class GameClient {
               dealerIdx: msg.state.dealerIdx,
               players: msg.state.players,
               options: msg.state.options,
+              seatingDraw: msg.state.seatingDraw,
+              seatingContext: msg.state.seatingContext,
               playerId: this.playerId,
               hand: this.dealHand,
               hiddenCard: msg.state.hiddenCard,
@@ -570,7 +572,7 @@ export class GameClient {
             .map((e) => e.playerId);
 
     if (fresh) {
-      return this.engine.setup([this.playerId], {});
+      return this.engine.setup([this.playerId], this.engine.pagatOptions?.() ?? {});
     }
 
     if (wasPlaying) {

@@ -32,7 +32,7 @@
 // the host structuredClones public views for broadcast). Deterministic given an
 // injected `rng`.
 
-import { createDeck, shuffle } from './cards.js';
+import { RANKS, SUITS, createDeck, shuffle } from './cards.js';
 
 export const GAME_ID = 'gulam-chor';
 export const GAME_NAME = 'Gulam Chor';
@@ -47,6 +47,16 @@ const MAX_EVENTS = 16;
 const MAX_TRANSFER_STREAK = 150;
 
 export const OPTIONS_SCHEMA = [
+  {
+    key: 'ruleset',
+    label: 'Rules profile',
+    type: 'select',
+    default: 'house',
+    choices: [
+      { value: 'pagat', label: 'Pagat — Old Maid' },
+      { value: 'house', label: 'Gulam Chor house' },
+    ],
+  },
   {
     key: 'rounds',
     label: 'Rounds',
@@ -64,7 +74,8 @@ export const OPTIONS_SCHEMA = [
     type: 'select',
     default: 'jack',
     choices: [
-      { value: 'jack', label: 'A jack (classic)' },
+      { value: 'queen', label: 'A queen (Pagat Old Maid)' },
+      { value: 'jack', label: 'A jack (classic / Black Peter)' },
       { value: 'random', label: 'Random card (Julaamchor)' },
     ],
   },
@@ -74,6 +85,7 @@ export const OPTIONS_SCHEMA = [
     type: 'select',
     default: 'removed',
     choices: [
+      { value: 'dealer', label: 'Dealer begins (Pagat Old Maid)' },
       { value: 'removed', label: 'Hidden card removed (classic)' },
       { value: 'jsade', label: 'J♠ dealt — holder discards & opens' },
     ],
@@ -88,19 +100,85 @@ export const OPTIONS_SCHEMA = [
       { value: 'auto', label: 'Automatic — pairs form on draw' },
     ],
   },
+  {
+    key: 'outcome',
+    label: 'Odd-card result',
+    type: 'select',
+    default: 'loss',
+    choices: [
+      { value: 'loss', label: 'Holder loses (Pagat)' },
+      { value: 'win', label: 'Holder wins (reversed)' },
+    ],
+  },
+  {
+    key: 'variant',
+    label: 'Old Maid variant',
+    type: 'select',
+    default: 'standard',
+    choices: [
+      { value: 'standard', label: 'Standard Old Maid / Black Peter' },
+      { value: 'special', label: 'Special paired pack + Old Maid card' },
+      { value: 'schwarzer', label: 'Schwarzer Peter — 32-card black jack' },
+      { value: 'schwarzer-special', label: 'Schwarzer Peter — special paired pack' },
+      { value: 'papaz', label: 'Papaz Kaçtı — 49 cards, three Kings removed' },
+    ],
+  },
+  {
+    key: 'papazMode',
+    label: 'Papaz ending',
+    type: 'select',
+    default: 'penalty',
+    choices: [
+      { value: 'penalty', label: 'Penalty points; fewest below 5 wins' },
+      { value: 'eliminate', label: 'Eliminate odd-King holder; last survivor wins' },
+    ],
+  },
+  {
+    key: 'specialPairs',
+    label: 'Special-pack pairs',
+    type: 'select',
+    default: '15',
+    choices: [
+      { value: '15', label: '15 pairs + odd card (31 cards)' },
+      { value: '18', label: '18 pairs + odd card (37 cards)' },
+    ],
+  },
 ];
 
 export function defaultOptions() {
   return Object.fromEntries(OPTIONS_SCHEMA.map((o) => [o.key, o.default]));
 }
 
+/** User-facing Pagat Old Maid defaults. Direct legacy callers keep the house
+ *  defaults unless they explicitly request the Pagat profile. */
+export function pagatOptions() {
+  return {
+    ...defaultOptions(),
+    ruleset: 'pagat',
+    hidden: 'queen',
+    opening: 'dealer',
+    pairing: 'auto',
+    outcome: 'loss',
+    variant: 'standard',
+    papazMode: 'penalty',
+    specialPairs: '15',
+  };
+}
+
+function pagatRules(options) {
+  return options.ruleset === 'pagat' || Boolean(options.variant && options.variant !== 'standard');
+}
+
 export function setup(players, options = {}) {
   const pids = [...players];
+  const base = options.ruleset === 'pagat' ? pagatOptions() : defaultOptions();
+  const merged = { ...base, ...options };
+  if (merged.ruleset === 'pagat') merged.pairing = 'auto';
   return {
     activeGameId: GAME_ID,
     phase: 'lobby', // lobby | playing | roundOver | matchOver
     players: pids, // seat order (circular); "right" = +1 index
-    options: { ...defaultOptions(), ...options },
+    options: merged,
     round: 0,
     dealerIdx: 0,
     scores: Object.fromEntries(pids.map((p) => [p, 0])),
@@ -113,6 +191,7 @@ export function setup(players, options = {}) {
     drawableFrom: null, // who the current player must draw from
     pairWindow: null, // {pid, rank, card} — drawn match awaiting the slap decision
     outOrder: [], // eliminated this round, in order
+    eliminated: [], // Papaz Kaçtı survivors are tracked across deals
     chorPlayerId: null,
     transferStreak: 0,
     events: [],
@@ -141,6 +220,29 @@ export function nextActiveIndex(state, fromIdx) {
   return -1;
 }
 
+/** Active seat before `fromIdx`; Pagat Old Maid offers to the left, so the
+ *  drawer's source is the previous active seat in table order. */
+export function previousActiveIndex(state, fromIdx) {
+  const n = state.players.length;
+  for (let k = 1; k <= n; k++) {
+    const idx = ((fromIdx - k) % n + n) % n;
+    if (state.hands[state.players[idx]].length > 0) return idx;
+  }
+  return -1;
+}
+
+function drawerDirection(state) {
+  return state.options.variant === 'papaz' ? -1 : 1;
+}
+
+function activeStep(state, fromIdx, direction) {
+  return direction < 0 ? previousActiveIndex(state, fromIdx) : nextActiveIndex(state, fromIdx);
+}
+
+function sourceIndex(state, idx) {
+  return activeStep(state, idx, -drawerDirection(state));
+}
+
 /** Deal `shuffled` (51 cards, or all 52 under the J♠ opening) one at a time
  *  from the dealer's right. Exported for tests; used by startRound.
  *  Returns hands keyed by playerId. */
@@ -164,18 +266,57 @@ export function dealHands(players, dealerIdx, shuffled) {
  *  stream in a fixed order. Exported so clients can re-verify their hand
  *  against a revealed commit-reveal seed (verify.js). */
 export function planDeal(players, dealerIdx, options, rng) {
+  const variant = options.variant ?? 'standard';
+  if (variant === 'special' || variant === 'schwarzer-special') {
+    const pairCount = Number(options.specialPairs ?? (variant === 'schwarzer-special' ? 18 : 15));
+    const deck = [];
+    for (let i = 0; i < pairCount; i++) {
+      const rank = RANKS[i % RANKS.length];
+      deck.push(
+        {rank, suit: SUITS[i % SUITS.length]},
+        {rank, suit: SUITS[(i + 1) % SUITS.length]}
+      );
+    }
+    const odd = {rank: variant === 'schwarzer-special' ? 'PETER' : 'OLD', suit: '★'};
+    deck.push(odd);
+    return {hiddenCard: odd, hands: dealHands(players, dealerIdx, shuffle(deck, rng))};
+  }
+  if (variant === 'papaz') {
+    const deck = createDeck();
+    const kingIndices = deck.map((c, i) => c.rank === 'K' ? i : -1).filter((i) => i >= 0);
+    const chosen = [];
+    while (chosen.length < 3) {
+      const at = Math.floor(rng() * kingIndices.length);
+      if (!chosen.includes(kingIndices[at])) chosen.push(kingIndices[at]);
+    }
+    const remainingKing = deck[kingIndices.find((i) => !chosen.includes(i))];
+    const filtered = deck.filter((c, i) => c.rank !== 'K' || !chosen.includes(i));
+    return {hiddenCard: remainingKing, hands: dealHands(players, dealerIdx, shuffle(filtered, rng))};
+  }
+  if (variant === 'schwarzer') {
+    const deck = createDeck().filter((c) => ['7', '8', '9', '10', 'J', 'Q', 'K', 'A'].includes(c.rank));
+    const hideIdx = deck.findIndex((c) => c.rank === 'J' && c.suit === '♠');
+    const [hiddenCard] = deck.splice(hideIdx, 1);
+    return {hiddenCard, hands: dealHands(players, dealerIdx, shuffle(deck, rng))};
+  }
   const deck = createDeck();
   let hiddenCard = null;
   if (options.opening !== 'jsade') {
-    // Take one card out face down, unseen (classic: a jack). The J♠ opening
-    // instead deals all 52 and discards the spade jack from play face up.
+    // Pagat Old Maid removes a queen; Black Peter removes a jack. The
+    // J♠ opening instead deals all 52 and discards that card face up.
+    const pagat = pagatRules(options);
+    const wantedRank = options.hidden === 'random'
+      ? null
+      : options.hidden === 'jack' || pagat
+        ? (options.hidden === 'jack' ? 'J' : 'Q')
+        : null;
     let hideIdx;
-    if (options.hidden === 'jack') {
-      const jackIdxs = [];
+    if (wantedRank) {
+      const idxs = [];
       deck.forEach((c, i) => {
-        if (c.rank === 'J') jackIdxs.push(i);
+        if (c.rank === wantedRank) idxs.push(i);
       });
-      hideIdx = jackIdxs[Math.floor(rng() * jackIdxs.length)];
+      hideIdx = idxs[Math.floor(rng() * idxs.length)];
     } else {
       hideIdx = Math.floor(rng() * deck.length);
     }
@@ -217,6 +358,15 @@ function layPairs(state, pid) {
 export function startRound(state, { rng = Math.random } = {}) {
   const n = state.players.length;
   if (n < MIN_PLAYERS) throw new Error(`need at least ${MIN_PLAYERS} players`);
+  state.eliminated ??= [];
+  if (state.options.variant === 'papaz' && state.options.papazMode === 'eliminate') {
+    const survivors = state.players.filter((p) => !state.eliminated.includes(p));
+    if (survivors.length <= 1) {
+      state.phase = 'matchOver';
+      state.winnerId = survivors[0] ?? null;
+      return state;
+    }
+  }
 
   state.round += 1;
   // First dealer drawn by lot; afterwards the deal moves one seat to the right.
@@ -239,8 +389,9 @@ export function startRound(state, { rng = Math.random } = {}) {
 
   // J♠ opening comes before the opening pairs: the holder discards J♠ face
   // up and opens; only then does everybody lay the pairs already in hand.
+  const pagat = pagatRules(state.options);
   let openIdx = state.dealerIdx;
-  if (state.options.opening === 'jsade') {
+  if (!pagat && state.options.opening === 'jsade') {
     const idx = state.players.findIndex((p) =>
       state.hands[p].some((c) => c.rank === 'J' && c.suit === '♠')
     );
@@ -271,10 +422,19 @@ export function startRound(state, { rng = Math.random } = {}) {
     return;
   }
 
-  // First to draw: the J♠ holder's right under the J♠ opening (their discard
-  // was their opening move), otherwise the dealer's right — skipping anyone
-  // already out.
-  const startIdx = nextActiveIndex(state, openIdx);
+  // Pagat Old Maid: the dealer offers to the next active seat (their left),
+  // so the first drawer is that next seat and the dealer is the source. If
+  // the dealer is already empty, the next active player offers instead.
+  let startIdx;
+  if (pagat) {
+    const direction = drawerDirection(state);
+    const offererIdx = state.hands[state.players[state.dealerIdx]].length > 0
+      ? state.dealerIdx
+      : activeStep(state, state.dealerIdx, direction);
+    startIdx = offererIdx < 0 ? -1 : activeStep(state, offererIdx, direction);
+  } else {
+    startIdx = nextActiveIndex(state, openIdx);
+  }
   if (startIdx === -1) {
     endRound(state); // pathological; cannot happen with 51 cards in play
     return;
@@ -284,7 +444,9 @@ export function startRound(state, { rng = Math.random } = {}) {
 
 function setTurn(state, idx) {
   state.turnPlayerId = state.players[idx];
-  const drawIdx = nextActiveIndex(state, idx);
+  const drawIdx = pagatRules(state.options)
+    ? sourceIndex(state, idx)
+    : nextActiveIndex(state, idx);
   state.drawableFrom = drawIdx >= 0 ? state.players[drawIdx] : null;
 }
 
@@ -315,7 +477,9 @@ export function getValidActions(state, playerId) {
     }
   }
   const idx = state.players.indexOf(playerId);
-  const tIdx = nextActiveIndex(state, idx);
+  const tIdx = pagatRules(state.options)
+    ? sourceIndex(state, idx)
+    : nextActiveIndex(state, idx);
   if (tIdx < 0) return acts;
   const target = state.players[tIdx];
   return acts.concat(state.hands[target].map((_, i) => ({ type: 'DRAW', playerId, target, index: i })));
@@ -338,6 +502,23 @@ export function windowOf(state, playerId) {
 function drawTail(state) {
   if (activePlayers(state).length <= 1) {
     endRound(state);
+    return { ok: true };
+  }
+  if (pagatRules(state.options)) {
+    // The drawer moves clockwise for Old Maid and anti-clockwise for Papaz;
+    // the source is always the opposite neighbour. If the drawer emptied,
+    // the next active offerer supplies the following drawer.
+    const direction = drawerDirection(state);
+    const currentIdx = state.players.indexOf(state.turnPlayerId);
+    let nextDrawerIdx;
+    if (currentIdx >= 0 && state.hands[state.turnPlayerId].length > 0) {
+      nextDrawerIdx = activeStep(state, currentIdx, direction);
+    } else {
+      const offererIdx = activeStep(state, currentIdx, direction);
+      nextDrawerIdx = offererIdx < 0 ? -1 : activeStep(state, offererIdx, direction);
+    }
+    if (nextDrawerIdx < 0) endRound(state);
+    else setTurn(state, nextDrawerIdx);
     return { ok: true };
   }
   if (state.transferStreak > MAX_TRANSFER_STREAK) {
@@ -378,14 +559,19 @@ function slapPair(state, action) {
   }
   if (!laid.length) return { ok: false, reason: 'no-pair' };
   state.hands[action.playerId] = rest;
-  for (const [a, b] of laid) state.piles.push({ rank: action.rank, cards: [a, b] });
+  for (const [a, b] of laid) {
+    state.piles.push({ rank: action.rank, cards: [a, b] });
+    pushEvent(state, { t: 'pair', pid: action.playerId, rank: action.rank });
+  }
   if (rest.length === 0) eliminate(state, action.playerId);
   state.transferStreak = 0;
   if (activePlayers(state).length <= 1) {
     endRound(state);
     return { ok: true };
   }
-  const nxt = nextActiveIndex(state, state.players.indexOf(action.playerId));
+  const nxt = pagatRules(state.options)
+    ? activeStep(state, state.players.indexOf(action.playerId), drawerDirection(state))
+    : nextActiveIndex(state, state.players.indexOf(action.playerId));
   if (nxt < 0) {
     endRound(state);
     return { ok: true };
@@ -415,7 +601,9 @@ export function applyAction(state, action, { rng = Math.random } = {}) {
   if (action.type === 'PAIR') return slapPair(state, action);
 
   const drawerIdx = state.players.indexOf(action.playerId);
-  const targetIdx = nextActiveIndex(state, drawerIdx);
+  const targetIdx = pagatRules(state.options)
+    ? sourceIndex(state, drawerIdx)
+    : nextActiveIndex(state, drawerIdx);
   if (targetIdx < 0) return { ok: false, reason: 'no-active-target' };
   const target = state.players[targetIdx];
   if (action.target !== target) return { ok: false, reason: 'bad-target' };
@@ -496,8 +684,30 @@ function endRound(state) {
   const active = activePlayers(state);
   state.chorPlayerId = active.length === 1 ? active[0] : null;
   state.hiddenRevealed = true;
-  if (state.chorPlayerId) {
+  state.eliminated ??= [];
+  if (state.options.variant === 'papaz' && state.chorPlayerId) {
+    if (state.options.papazMode === 'eliminate') {
+      if (!state.eliminated.includes(state.chorPlayerId)) state.eliminated.push(state.chorPlayerId);
+      pushEvent(state, {t: 'eliminated', pid: state.chorPlayerId});
+      const survivors = state.players.filter((p) => !state.eliminated.includes(p));
+      if (survivors.length <= 1) {
+        state.phase = 'matchOver';
+        state.winnerId = survivors[0] ?? null;
+        pushEvent(state, {t: 'end', reason: 'survivor'});
+      } else {
+        state.phase = 'roundOver';
+        state.winnerId = null;
+      }
+      return;
+    }
     state.scores[state.chorPlayerId] = (state.scores[state.chorPlayerId] ?? 0) + 1;
+    pushEvent(state, {t: 'chor', pid: state.chorPlayerId});
+    finishRound(state);
+    return;
+  }
+  if (state.chorPlayerId) {
+    const reversed = pagatRules(state.options) && state.options.outcome === 'win';
+    state.scores[state.chorPlayerId] = (state.scores[state.chorPlayerId] ?? 0) + (reversed ? -1 : 1);
     pushEvent(state, { t: 'chor', pid: state.chorPlayerId });
   }
   finishRound(state);
@@ -511,6 +721,16 @@ function voidRound(state, reason) {
 }
 
 function finishRound(state) {
+  if (state.options.variant === 'papaz' && state.options.papazMode === 'penalty') {
+    if (state.players.some((p) => (state.scores[p] ?? 0) >= 5)) {
+      state.phase = 'matchOver';
+      state.winnerId = pickWinner(state);
+      pushEvent(state, {t: 'end', reason: 'penalty-limit'});
+    } else {
+      state.phase = 'roundOver';
+    }
+    return;
+  }
   const total = Number(state.options.rounds) || 1;
   if (state.round >= total) {
     state.phase = 'matchOver';
@@ -551,6 +771,10 @@ export function publicView(state) {
     totalRounds: Number(state.options.rounds) || 1,
     dealerIdx: state.dealerIdx,
     scores: { ...state.scores },
+    eliminated: [...(state.eliminated ?? [])],
+    variant: state.options.variant ?? 'standard',
+    papazMode: state.options.papazMode ?? 'penalty',
+    matchTarget: state.options.variant === 'papaz' && state.options.papazMode === 'penalty' ? 5 : null,
     handCounts: Object.fromEntries(state.players.map((p) => [p, state.hands[p].length])),
     // Compact wire form: [rank, suit, suit]. A pair is two cards of one rank,
     // so the suits are the only per-card datum worth sending — ~16B/pile here
@@ -573,6 +797,14 @@ export function publicView(state) {
 /** Private: one player's actual hand (host sends targeted, never broadcast). */
 export function handOf(state, playerId) {
   return state.hands[playerId] ?? [];
+}
+
+/** Seats still eligible for a Papaz elimination redeal. */
+export function participants(state, seats) {
+  if (state.options.variant === 'papaz' && state.options.papazMode === 'eliminate') {
+    return seats.filter((p) => !(state.eliminated ?? []).includes(p));
+  }
+  return seats;
 }
 
 export function isOver(state) {

@@ -99,5 +99,8 @@ export const REASON_TEXT = {
   'auto-pairing': 'This table pairs automatically',
   'bad-cards': 'Those cards are not in your hand',
   'no-claim': 'Nothing to challenge — no claim on the table',
+  'final-pending': 'Resolve the final claim — challenge or accept',
+  'same-card': 'You cannot discard the card just drawn from the open pile',
+  'bad-rank': 'Choose a valid claim rank',
   'illegal-play': 'That card cannot go there',
 };

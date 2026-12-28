@@ -2948,6 +2948,36 @@ body.table-screen .info-actions {
   }
 }
 
+/* Portrait phones keep three regions inside the viewport: header, scrollable
+ * table, then the hand dock. The middle region takes the remaining space so
+ * the cards remain within thumb reach instead of moving below the fold. */
+@media (max-width: 700px) and (orientation: portrait) {
+  body.table-screen {
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden;
+  }
+
+  body.table-screen #app {
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  body.table-screen #table-area {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  body.table-screen #table-area.table-centered {
+    align-content: start;
+  }
+
+  body.table-screen #bottom-dock {
+    flex: 0 0 auto;
+  }
+}
+
 @media (max-width: 420px) {
   body.table-screen .brand-mini {
     display: none;
@@ -3188,6 +3218,101 @@ body.table-screen .info-panels .last-action {
   }
 
   .hand.hand-fan {
-    justify-content: center;
+    justify-content: safe center;
+  }
+}
+
+/* Compact phone and short-landscape corrections. Keep the hand fan's
+ * intentional two-row layout, but do not sacrifice touch targets or the table. */
+body.table-screen #toasts {
+  top: calc(58px + env(safe-area-inset-top));
+  bottom: auto;
+}
+
+@media (pointer: coarse), (max-width: 700px) {
+  body.table-screen .roomcode {
+    min-height: 44px;
+    padding: 0 6px;
+  }
+
+  body.table-screen #actions .btn,
+  body.table-screen #actions .rank-pick .rank-chip {
+    min-height: 44px;
+  }
+
+  body.table-screen #actions .rank-pick .rank-chip {
+    min-width: 44px;
+  }
+
+
+  .lang-row .btn {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 420px) {
+  body.table-screen .table-game {
+    display: none;
+  }
+
+  body.table-screen .table-hud {
+    flex-wrap: nowrap;
+  }
+
+  body.table-screen .hud-status {
+    flex: 1 1 0;
+  }
+
+  body.table-screen #actions .btn {
+    min-height: 44px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  body.table-screen #app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 38vw, 360px);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  body.table-screen .table-hud {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    min-height: 48px;
+  }
+
+  body.table-screen #table-area {
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+  }
+
+  body.table-screen #bottom-dock {
+    grid-column: 2;
+    grid-row: 2;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+  }
+
+  body.table-screen #actions {
+    max-height: none;
+  }
+
+  body.table-screen .roomcode,
+  body.table-screen #actions .btn,
+  body.table-screen #actions .rank-pick .rank-chip,
+  body.table-screen .topright .btn.small {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+
+  .lang-row .btn {
+    min-height: 44px;
+  }
+
+  body.table-screen .hand.hand-fan.hand-fan-two-rows {
+    --fan-row-height: 72px;
   }
 }

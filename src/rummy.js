@@ -12,6 +12,7 @@
 // left in hand; lowest total after the chosen deals wins.
 
 import {RANKS, SUITS, createDeck, shuffle} from './cards.js';
+import * as PAGAT from './rummy-pagat.js';
 
 export const GAME_ID = 'rummy';
 export const GAME_NAME = 'Rummy';
@@ -19,12 +20,15 @@ export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;
 export const SCORE_BEST = 'low'; // penalty points: fewer is better
 
+const isPagatOptions = (options) => options?.ruleset === 'pagat';
+const isPagatState = (state) => isPagatOptions(state?.options);
+
 const RANK_IDX = Object.fromEntries(RANKS.map((r, i) => [r, i]));
 const MAX_EVENTS = 16;
 const CARDS_EACH = 13;
 const DECLARE_BONUS = 52;
 
-export const OPTIONS_SCHEMA = [
+const HOUSE_OPTIONS_SCHEMA = [
   {key: 'rounds', label: 'Deals', default: '3', choices: [
     {value: '1', label: 'Single deal'},
     {value: '3', label: 'Best of 3'},
@@ -32,8 +36,37 @@ export const OPTIONS_SCHEMA = [
   ]},
 ];
 
+export const OPTIONS_SCHEMA = [
+  {key: 'ruleset', label: 'Rules', default: 'house', choices: [
+    {value: 'house', label: 'House: laid melds and −52 bonus'},
+    {value: 'pagat', label: 'Pagat Indian Rummy'},
+  ]},
+  ...HOUSE_OPTIONS_SCHEMA,
+  ...PAGAT.OPTIONS_SCHEMA.filter((o) => o.key !== 'rounds'),
+];
+
 export function defaultOptions() {
-  return Object.fromEntries(OPTIONS_SCHEMA.map((o) => [o.key, o.default]));
+  return {ruleset: 'house', rounds: '3'};
+}
+
+export function pagatOptions() {
+  return PAGAT.pagatOptions();
+}
+
+export function minPlayers(options = {}) {
+  return isPagatOptions(options) ? PAGAT.MIN_PLAYERS : MIN_PLAYERS;
+}
+
+export function maxPlayers(options = {}) {
+  return isPagatOptions(options) ? PAGAT.MAX_PLAYERS : MAX_PLAYERS;
+}
+
+export function scoreBest(options = {}) {
+  return 'low';
+}
+
+export function validateDeal(players, options = {}) {
+  return isPagatOptions(options) ? PAGAT.validateDeal(players, options) : null;
 }
 
 /** The two extra joker cards added to the two decks (106 cards total). */
@@ -64,8 +97,12 @@ function cmpCard(a, b) {
 /** The deterministic deal: two decks shuffled, thirteen each from the
  *  dealer's left, then open card(s) flipped (jokers flipped through). */
 export function planDeal(players, dealerIdx, options, rng) {
+  if (isPagatOptions(options)) return PAGAT.planDeal(players, dealerIdx, options, rng);
   const n = players.length;
-  const deck = shuffle([...createDeck(), ...createDeck(), JOKER_CARD, JOKER_CARD], rng);
+  const deck = shuffle(
+    [...createDeck(), ...createDeck(), {...JOKER_CARD}, {...JOKER_CARD}],
+    rng
+  );
   const hands = Object.fromEntries(players.map((p) => [p, []]));
   let ptr = 0;
   for (let i = 0; i < CARDS_EACH * n; i++) {
@@ -84,6 +121,7 @@ export function planDeal(players, dealerIdx, options, rng) {
 }
 
 export function setup(players, options = {}) {
+  if (isPagatOptions(options)) return PAGAT.setup(players, options);
   const pids = [...players];
   return {
     activeGameId: GAME_ID,
@@ -97,6 +135,8 @@ export function setup(players, options = {}) {
     stock: [],
     openCard: null, // fixed opening card; openPile is the discard pile
     openPile: [],
+    // Private object reference: distinguishes identical cards from two decks.
+    lastOpenDraw: null,
     melds: Object.fromEntries(pids.map((p) => [p, []])),
     turnPlayerId: null,
     turnPhase: 'draw',
@@ -113,6 +153,7 @@ function pushEvent(state, ev) {
 }
 
 export function startRound(state, {rng = Math.random} = {}) {
+  if (isPagatState(state)) return PAGAT.startRound(state, {rng});
   const n = state.players.length;
   if (n < MIN_PLAYERS) throw new Error(`need at least ${MIN_PLAYERS} players`);
   state.round += 1;
@@ -122,6 +163,7 @@ export function startRound(state, {rng = Math.random} = {}) {
   state.stock = plan.stock;
   state.openCard = plan.openCard;
   state.openPile = [plan.openCard];
+  state.lastOpenDraw = null;
   state.melds = Object.fromEntries(state.players.map((p) => [p, []]));
   state.turnPlayerId = state.players[(state.dealerIdx + 1) % n];
   state.turnPhase = 'draw';
@@ -198,7 +240,8 @@ export function allMelds(hand, openCard) {
 }
 
 /** Backtracking partition of the whole hand into melds, with a pure sequence
- *  either in the remaining hand or already laid. Returns index lists or null. */
+ *  either in the remaining hand or already laid on any earlier turn. Returns
+ *  index lists or null. */
 function partitionDeclare(hand, openCard, pureSequenceDown = false) {
   const melds = allMelds(hand, openCard).map((idxs) => ({
     idxs,
@@ -241,13 +284,17 @@ export function isPureSequence(cards, openCard) {
 }
 
 /** True when the remaining hand partitions into melds with a pure sequence,
- *  optionally counting a pure sequence already laid earlier in the turn. */
+ *  optionally counting any pure sequence already laid by this player. */
 export function canDeclare(hand, openCard, pureSequenceDown = false) {
   return partitionDeclare(hand, openCard, pureSequenceDown) !== null;
 }
 
 function hasPureSequenceDown(state, playerId, openCard) {
   return (state.melds[playerId] ?? []).some((m) => isPureSequence(m.cards, openCard));
+}
+
+function sameCard(a, b) {
+  return a && b && a.rank === b.rank && a.suit === b.suit;
 }
 
 function removeCards(hand, cards) {
@@ -268,6 +315,7 @@ function nextTurn(state) {
 }
 
 function endRound(state, winnerPid) {
+  state.lastOpenDraw = null;
   state.phase = 'roundOver';
   state.roundWinnerId = winnerPid;
   state.turnPlayerId = null;
@@ -294,6 +342,7 @@ function endRound(state, winnerPid) {
 }
 
 export function getValidActions(state, playerId) {
+  if (isPagatState(state)) return PAGAT.getValidActions(state, playerId);
   if (state.phase !== 'playing' || state.turnPlayerId !== playerId) return [];
   const hand = state.hands[playerId];
   const openCard = state.openCard;
@@ -320,13 +369,11 @@ export function getValidActions(state, playerId) {
       cards: idxs.map((i) => hand[i]),
     }));
   if (hand.length > 1) {
-    const seen = new Set();
-    for (const card of hand) {
-      const key = `${card.rank}|${card.suit}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        acts.push({type: 'DISCARD', playerId, card});
-      }
+    for (let index = 0; index < hand.length; index++) {
+      const card = hand[index];
+      // Keep identical copies distinguishable in autopilot actions too.
+      if (state.lastOpenDraw?.card === card) continue;
+      acts.push({type: 'DISCARD', playerId, card, index});
     }
   }
   if (canDeclare(hand, openCard, hasPureSequenceDown(state, playerId, openCard))) {
@@ -336,6 +383,7 @@ export function getValidActions(state, playerId) {
 }
 
 export function applyAction(state, action, {rng = Math.random} = {}) {
+  if (isPagatState(state)) return PAGAT.applyAction(state, action, {rng});
   if (!action || !action.type) return {ok: false, reason: 'unknown-action'};
   if (state.phase !== 'playing') return {ok: false, reason: 'round-not-active'};
   if (action.playerId !== state.turnPlayerId) return {ok: false, reason: 'not-your-turn'};
@@ -345,15 +393,18 @@ export function applyAction(state, action, {rng = Math.random} = {}) {
 
   if (action.type === 'DRAW') {
     if (state.turnPhase !== 'draw') return {ok: false, reason: 'not-draw-phase'};
+    let drawn;
     if (action.from === 'stock') {
       if (!state.stock.length) return endRound(state, null);
-      hand.push(state.stock.shift());
+      drawn = state.stock.shift();
     } else if (action.from === 'open') {
       if (!state.openPile.length) return {ok: false, reason: 'empty-open'};
-      hand.push(state.openPile.pop());
+      drawn = state.openPile.pop();
     } else {
       return {ok: false, reason: 'bad-source'};
     }
+    hand.push(drawn);
+    state.lastOpenDraw = action.from === 'open' ? {card: drawn} : null;
     hand.sort(cmpCard);
     state.turnPhase = 'play';
     pushEvent(state, {t: 'draw', pid, from: action.from});
@@ -391,12 +442,29 @@ export function applyAction(state, action, {rng = Math.random} = {}) {
   }
 
   if (action.type === 'DISCARD') {
-    const at = hand.findIndex((c) => c.rank === action.card?.rank && c.suit === action.card?.suit);
+    let at;
+    if (action.index !== undefined) {
+      if (!Number.isInteger(action.index)) return {ok: false, reason: 'bad-card'};
+      at = action.index;
+      if (!hand[at] || !sameCard(hand[at], action.card)) return {ok: false, reason: 'bad-card'};
+    } else {
+      // Compatibility for older callers: without an index, conservatively
+      // reject a matching open-draw value rather than risking that card.
+      at = hand.findIndex((c) => sameCard(c, action.card));
+    }
     if (at < 0) return {ok: false, reason: 'bad-card'};
     if (hand.length <= 1) return {ok: false, reason: 'last-card'};
+    const drawn = state.lastOpenDraw?.card;
+    if (
+      drawn &&
+      (hand[at] === drawn || (action.index === undefined && sameCard(hand[at], drawn)))
+    ) {
+      return {ok: false, reason: 'same-card'};
+    }
     const [card] = hand.splice(at, 1);
     state.openPile.push(card);
     pushEvent(state, {t: 'discard', pid, card});
+    state.lastOpenDraw = null;
     nextTurn(state);
     return {ok: true};
   }
@@ -419,6 +487,7 @@ export function applyAction(state, action, {rng = Math.random} = {}) {
 
 /** What everyone sees. Hands and stock order never leave a device. */
 export function publicView(state) {
+  if (isPagatState(state)) return PAGAT.publicView(state);
   if ((state.phase === 'roundOver' || state.phase === 'matchOver') && state.reconstructedPublic) {
     return {...state.reconstructedPublic};
   }
@@ -450,5 +519,10 @@ export function publicView(state) {
 
 /** Private: only ever sent to that one player, never broadcast. */
 export function handOf(state, playerId) {
+  if (isPagatState(state)) return PAGAT.handOf(state, playerId);
   return [...(state.hands[playerId] ?? [])];
+}
+
+export function participants(state, seats) {
+  return isPagatState(state) ? PAGAT.participants(state, seats) : seats;
 }

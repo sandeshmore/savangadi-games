@@ -3,6 +3,7 @@
 // read the set live, and the shell re-renders after every action.
 
 import * as RU from '../rummy.js';
+import {rummyPagatGame} from './rummy-pagat-ui.js';
 
 const cardName = (c) => (c ? `${c.rank}${c.suit}` : '—');
 // Occurrence-aware key: two decks mean identical rank+suit cards exist.
@@ -58,10 +59,10 @@ function refresh() {
   }
 }
 
-export const rummyGame = {
+const houseRummyGame = {
   id: RU.GAME_ID,
   name: RU.GAME_NAME,
-  tagline: '2+ players · 13 cards, pure melds',
+  tagline: '2–10 players · house or Pagat Indian Rummy',
   motif: '🂡',
   engine: RU,
 
@@ -75,7 +76,7 @@ export const rummyGame = {
     },
     {
       h: 'A turn',
-      p: 'Draw one card — from the stock or the open pile, then lay any complete melds, then discard one card. You cannot discard your last card, and a meld cannot leave only one card; declare when your whole hand is melded and a pure sequence is down. Melds are laid complete and cannot be extended later.',
+      p: 'Draw one card — from the stock or the open pile, then lay any complete melds, then discard one card. You cannot discard the card just drawn from the open pile, your last card, or leave only one card with a meld; declare when your whole hand is melded and one of your laid melds is a pure sequence, including one laid on an earlier turn. Melds are laid complete and cannot be extended later.',
     },
     {
       h: 'Scoring',
@@ -172,7 +173,7 @@ export const rummyGame = {
     const cards = selectedCards.length && selected.has(item.key) ? selectedCards : [item.card];
     if (cards.length === 1 && hand.length <= 1) return null;
     if (cards.length > 1 && hand.length - cards.length === 1) return null;
-    return cards.length === 1 ? {type: 'DISCARD', card: item.card} : {type: 'MELD', cards};
+    return cards.length === 1 ? {type: 'DISCARD', card: item.card, index} : {type: 'MELD', cards};
   },
 
   playPanels(ctx) {
@@ -296,7 +297,8 @@ export const rummyGame = {
         onclick: () => {
           const cards = keyedHand(hand).filter((k) => selected.has(k.key)).map((k) => k.card);
           if (cards.length !== 1 || hand.length <= 1) return;
-          ctx.submit({type: 'DISCARD', card: cards[0]});
+          const index = hand.findIndex((card) => card === cards[0]);
+          ctx.submit({type: 'DISCARD', card: cards[0], index});
           selected = new Set();
         },
       },
@@ -440,5 +442,33 @@ export const rummyGame = {
       );
     }
     return parts;
+  },
+};
+
+const profileFor = (ctx) =>
+  ((ctx.v?.options ?? ctx.lobby?.options)?.ruleset === 'pagat' ? rummyPagatGame : houseRummyGame);
+
+export const rummyGame = {
+  ...houseRummyGame,
+  engine: RU,
+  rules: [...rummyPagatGame.rules, ...houseRummyGame.rules],
+  tips: [...rummyPagatGame.tips, ...houseRummyGame.tips],
+  eventText(ev, ctx) {
+    return profileFor(ctx).eventText(ev, ctx);
+  },
+  audioCue(ev, ctx) {
+    return profileFor(ctx).audioCue(ev, ctx);
+  },
+  lobbyControls(ctx) {
+    return profileFor(ctx).lobbyControls(ctx);
+  },
+  gestureAction(ctx, card, zone, index) {
+    return profileFor(ctx).gestureAction(ctx, card, zone, index);
+  },
+  playPanels(ctx) {
+    return profileFor(ctx).playPanels(ctx);
+  },
+  overPanels(ctx) {
+    return profileFor(ctx).overPanels(ctx);
   },
 };

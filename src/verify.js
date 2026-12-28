@@ -51,6 +51,28 @@ export function verifyDeal(p) {
   const eng = ENGINES[p.gameId];
   if (!eng?.planDeal || !p.seedHex) return null;
   let rng = seededRng(parseInt(p.seedHex.slice(0, 8), 16));
+  if (p.gameId === rummy.GAME_ID && p.options?.seating === 'cards' &&
+      p.seatingDraw?.length === p.players.length && (p.round === 1 || p.seatingContext)) {
+    const originalPlayers = p.seatingDraw.map((c) => c.pid);
+    const state = rummy.setup(originalPlayers, p.options);
+    if (p.seatingContext) {
+      state.round = p.round - 1;
+      state.dealerIdx = p.seatingContext.dealerIdx;
+      state.dealsSinceReseat = p.seatingContext.dealsSinceReseat ?? 0;
+    }
+    rummy.startRound(state, {rng});
+    return sameHand(state.hands[p.playerId] ?? [], p.hand);
+  }
+  if (p.gameId === mendikot.GAME_ID && p.round === 1 && p.options?.seating?.startsWith('cards')) {
+    // The card draw determines both the original seat order and the new
+    // partnership order. The public draw records the original player IDs.
+    const originalPlayers = p.seatingDraw?.length === p.players.length
+      ? p.seatingDraw.map((c) => c.pid)
+      : p.players;
+    const state = mendikot.setup(originalPlayers, p.options);
+    mendikot.startRound(state, {rng});
+    return sameHand(state.hands[p.playerId] ?? [], p.hand);
+  }
   if (p.round === 1) {
     // Round 1 burns an rng draw on the dealer lot before the deal proper.
     if (Math.floor(rng() * p.players.length) !== p.dealerIdx) return false;
@@ -67,6 +89,11 @@ export function verifyDeal(p) {
   // Every other game wires the raw plan hands straight through, so they
   // compare as-is (Mongoose's "hand" is its closed pile).
   let expect = plan.hands[p.playerId];
+  if (p.gameId === mendikot.GAME_ID && plan.bandCard?.pid === p.playerId) {
+    const band = plan.bandCard.card;
+    const at = expect.findIndex((c) => c.rank === band.rank && c.suit === band.suit);
+    if (at >= 0) expect = expect.filter((_, i) => i !== at);
+  }
   if (p.gameId === gulamchor.GAME_ID) {
     if (p.options?.opening === 'jsade') {
       expect = expect.filter((c) => c.rank !== 'J' || c.suit !== '♠');

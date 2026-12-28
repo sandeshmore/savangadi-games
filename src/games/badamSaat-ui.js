@@ -11,7 +11,7 @@ const cardKey = (c) => `${c.rank}${c.suit}`;
 export const badamSaatGame = {
   id: badamSaat.GAME_ID,
   name: badamSaat.GAME_NAME,
-  tagline: '2+ players · shed your cards',
+  tagline: '2–8 players · Pagat Fan Tan or Badam Saat house',
   motif: '♥',
   engine: badamSaat,
 
@@ -22,7 +22,15 @@ export const badamSaatGame = {
 
   rules: [
     {
-      h: 'The goal',
+      h: 'Pagat Fan Tan / Sevens profile',
+      p: 'Use a standard 52-card deck with three to eight players. Deal and play clockwise; the player to the dealer’s left begins. Any seven starts its suit row, and only the next rank above or below an existing card may be added. Ace is high by default (2 through king, then ace). You must play if you can and pass only when no card fits. The first player to empty their hand wins the deal.',
+    },
+    {
+      h: 'Pagat variations',
+      p: 'Optional chip pool: everyone contributes one chip before the deal and each pass adds one; the winner collects the pool and one chip per opponent card. The fwend variant forces 7♥ first, requires 8 before 6 in every suit, and scores face-value penalties when someone empties their hand.',
+    },
+    {
+      h: 'Badam Saat house goal',
       p: 'Be the first to play every card. Whoever goes out scores zero for the deal; everyone else adds up the cards left in hand as penalty points. Lowest total after the chosen deals wins the match.',
     },
     {
@@ -40,6 +48,10 @@ export const badamSaatGame = {
     {
       h: 'Penalty points',
       p: 'Caught holding cards: the ace counts 1, numbers face value, picture cards 10 each — or 11 / 12 / 13 if the table chose strict ranks. A stranded king hurts.',
+    },
+    {
+      h: 'Table policy',
+      p: 'Two to eight players can join. If every remaining card is blocked and everyone passes, the deal is void and redealt with scores unchanged, rather than awarding a winner when no legal play exists.',
     },
   ],
 
@@ -60,9 +72,15 @@ export const badamSaatGame = {
           card: `${ev.card.rank}${ev.card.suit}`,
         });
       case 'pass':
-        return ctx.tVar('{name} passed', {name: ctx.nameOf(ev.pid)});
+        return ev.chip
+          ? ctx.tVar('{name} passed and added a chip to the pool', {name: ctx.nameOf(ev.pid)})
+          : ctx.tVar('{name} passed', {name: ctx.nameOf(ev.pid)});
       case 'out':
-        return ctx.tVar('{name} went out — 0 this deal', {name: ctx.nameOf(ev.pid)});
+        if (ctx.v?.options?.pool === 'on') return ctx.tVar('{name} went out — collects the chip pool', {name: ctx.nameOf(ev.pid)});
+        if (ctx.v?.options?.fwend === 'on') return ctx.tVar('{name} went out — opponents pay face-value penalties', {name: ctx.nameOf(ev.pid)});
+        return ctx.v?.options?.ruleset === 'pagat' && ctx.v?.options?.scoring === 'win'
+          ? ctx.tVar('{name} went out — wins the deal', {name: ctx.nameOf(ev.pid)})
+          : ctx.tVar('{name} went out — 0 this deal', {name: ctx.nameOf(ev.pid)});
       case 'void':
         return ctx.t('Deadlock — deal voided, will be redealt');
       case 'end':
@@ -113,7 +131,7 @@ export const badamSaatGame = {
     ) {
       return null;
     }
-    const legal = badamSaat.legalCards(hand, v.layout, v.firstPlay);
+    const legal = badamSaat.legalCards(hand, v.layout, v.firstPlay, v.options);
     const playable = legal.some((c) => c.rank === card.rank && c.suit === card.suit);
     return playable ? {type: 'PLAY', card: hand[index]} : null;
   },
@@ -122,7 +140,7 @@ export const badamSaatGame = {
   playPanels(ctx) {
     const v = ctx.v;
     const myTurn = v.turnPlayerId === ctx.me;
-    const legal = myTurn ? badamSaat.legalCards(ctx.myHand, v.layout, v.firstPlay) : [];
+    const legal = myTurn ? badamSaat.legalCards(ctx.myHand, v.layout, v.firstPlay, v.options) : [];
     const playable = new Set(legal.map(cardKey));
     return [
       myTurn
@@ -152,7 +170,10 @@ export const badamSaatGame = {
       ctx.h(
         'div',
         {class: 'panel', 'data-table-area': 'badam', 'data-scroll-key': 'table'},
-        ctx.h('div', {class: 'panel-title', text: 'Table rows'}),
+         ctx.h('div', {class: 'panel-title', text: 'Table rows'}),
+         v.options?.pool === 'on'
+           ? ctx.h('div', {class: 'muted small', text: ctx.tVar('Chip pool · {n} chips', {n: v.pool ?? 0})})
+           : null,
         ctx.h(
           'div',
           {class: 'rows'},
@@ -167,7 +188,8 @@ export const badamSaatGame = {
               );
             }
             const cards = [];
-            for (let i = row[0]; i <= row[1]; i++) cards.push(ctx.cardEl({rank: RANKS[i], suit: s}, 'small'));
+            const ranks = badamSaat.rankOrder(v.options);
+            for (let i = row[0]; i <= row[1]; i++) cards.push(ctx.cardEl({rank: ranks[i], suit: s}, 'small'));
             return ctx.h(
               'div',
               {class: 'row'},
@@ -226,12 +248,21 @@ export const badamSaatGame = {
     const v = ctx.v;
     const parts = [];
     if (v.roundWinnerId) {
+      const chipPool = v.options?.pool === 'on';
+      const fwend = v.options?.fwend === 'on';
+      const wins = !chipPool && !fwend && v.options?.ruleset === 'pagat' && v.options?.scoring === 'win';
       parts.push(
         ctx.h(
           'div',
           {class: 'banner win'},
           ctx.h('span', {
-            text: ctx.tVar('{name} went out — 0 this deal', {name: ctx.nameOf(v.roundWinnerId)}),
+            text: chipPool
+              ? ctx.tVar('{name} went out — collects the chip pool', {name: ctx.nameOf(v.roundWinnerId)})
+              : fwend
+                ? ctx.tVar('{name} went out — opponents pay face-value penalties', {name: ctx.nameOf(v.roundWinnerId)})
+                : wins
+                  ? ctx.tVar('{name} went out — wins the deal', {name: ctx.nameOf(v.roundWinnerId)})
+                  : ctx.tVar('{name} went out — 0 this deal', {name: ctx.nameOf(v.roundWinnerId)}),
           })
         )
       );
@@ -273,7 +304,13 @@ export const badamSaatGame = {
                 ctx.h('span', {text: ctx.nameOf(p)}),
                 ctx.h('span', {
                   class: v.roundWinnerId === p ? 'good-text' : '',
-                  text: v.roundWinnerId === p ? 'out — 0' : `+${v.roundPoints[p] ?? 0} pts`,
+                  text: v.options?.pool === 'on'
+                    ? `${(v.roundPoints[p] ?? 0) >= 0 ? '+' : ''}${v.roundPoints[p] ?? 0} chips`
+                    : v.options?.fwend === 'on'
+                      ? (v.roundWinnerId === p ? 'out — 0' : `+${v.roundPoints[p] ?? 0} pts`)
+                      : v.options?.ruleset === 'pagat' && v.options?.scoring === 'win'
+                        ? (v.roundWinnerId === p ? 'win +1' : '0 wins')
+                        : (v.roundWinnerId === p ? 'out — 0' : `+${v.roundPoints[p] ?? 0} pts`),
                 })
               )
             )

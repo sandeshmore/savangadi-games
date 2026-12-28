@@ -27,11 +27,11 @@ export const mongooseGame = {
     },
     {
       h: 'The Mongoose penalty',
-      p: 'Dumping a card on your own pile is always allowed — but if a legal play existed and you dump anyway, the table shouts Mongoose and every opponent with cards left feeds you one from their closed pile. That is how a losing hand gets heavier.',
+      p: 'Dumping a card on your own pile is always allowed — but if a legal play existed and you dump anyway, the table shouts Mongoose and every opponent with cards left feeds you one from their closed pile. Under the literal first-to-empty rule, a donation can empty an opponent and win the deal.',
     },
     {
       h: 'Winning the deal',
-      p: 'The first player to empty their closed pile wins the deal. Whoever is left holding the most cards when it ends wears the Mongoose crown — the flavour of the table, not the score.',
+      p: 'The first player to empty their closed pile wins the deal. The currently flipped card is public to the table; the rest of each closed pile stays hidden. Whoever is left holding the most cards when it ends wears the Mongoose crown — the flavour of the table, not the score.',
     },
     {
       h: 'Source',
@@ -143,6 +143,11 @@ export const mongooseGame = {
     const myTurn = v.turnPlayerId === ctx.me;
     const card = myTurn ? v.flipped : null;
     const centerOk = card ? MG.canCenter(v.centerTop, card) : false;
+    let dumpArmed = false;
+    const opponentOk = card && v.players.some(
+      (p) => p !== ctx.me && (v.closedCounts[p] ?? 0) > 0 && MG.canOpposite(v.openTops[p], card)
+    );
+    const dumpPenalty = Boolean(card && (centerOk || opponentOk));
 
     const targetBtn = (label, ok, action, extra = '') =>
       ctx.h(
@@ -198,22 +203,23 @@ export const mongooseGame = {
                     {type: 'PLAY', target: p}
                   );
                 }),
-              targetBtn(
-                ctx.t('Dump on your pile'),
-                true,
-                {type: 'PLAY', target: 'self'},
-                centerOk ||
-                v.players.some(
-                  (p) => p !== ctx.me && (v.closedCounts[p] ?? 0) > 0 && MG.canOpposite(v.openTops[p], card)
-                )
-                  ? 'slap'
-                  : ''
+              ctx.h(
+                'button',
+                {
+                  class: `btn${dumpPenalty ? ' slap' : ''}`,
+                  onclick: (event) => {
+                    if (dumpPenalty && !dumpArmed) {
+                      dumpArmed = true;
+                      event.currentTarget.textContent = ctx.t('Tap again to accept the Mongoose penalty');
+                      return;
+                    }
+                    ctx.submit({type: 'PLAY', target: 'self'});
+                  },
+                },
+                dumpPenalty ? ctx.t('Dump on your pile — Mongoose penalty') : ctx.t('Dump on your pile')
               )
             ),
-            centerOk ||
-            v.players.some(
-              (p) => p !== ctx.me && (v.closedCounts[p] ?? 0) > 0 && MG.canOpposite(v.openTops[p], card)
-            )
+            dumpPenalty
               ? ctx.h('div', {
                   class: 'muted small',
                   text: ctx.t('A legal play exists — dumping now earns the Mongoose penalty.'),

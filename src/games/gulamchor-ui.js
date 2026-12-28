@@ -20,7 +20,7 @@ let selectionHandSignature = '';
 export const gulamChorGame = {
   id: gulamchor.GAME_ID,
   name: gulamchor.GAME_NAME,
-  tagline: '2+ players · slap the pairs',
+  tagline: '2+ players · Pagat Old Maid or Gulam Chor house',
   motif: '♠',
   engine: gulamchor,
 
@@ -29,7 +29,15 @@ export const gulamChorGame = {
    *  test/registry.test.js). */
   rules: [
     {
-      h: 'The goal',
+      h: 'Pagat Old Maid profile',
+      p: 'Remove one queen from a standard deck, leaving 51 cards. Deal and play clockwise; the dealer begins. Everyone discards pairs immediately. On your turn, offer your cards face down to the player on your left, who draws one and discards any resulting pair. The drawer then offers to their left. Empty hands are safe; the final holder of the odd queen loses. Choose the reversed option to make that holder win, or a jack to play Black Peter.',
+    },
+    {
+      h: 'Pagat pack variants',
+      p: 'Special paired packs contain matching pairs plus one odd OLD card (31 or 37 cards). Schwarzer Peter uses a 32-card pack with the black jack removed, or a special paired pack with one PETER card. Papaz Kaçtı removes three Kings from a standard deck, leaving 49 cards and one odd King; play runs anti-clockwise and offers to the right. Choose penalty points to five, or eliminate the odd-King holder until one survivor remains.',
+    },
+    {
+      h: 'Gulam Chor house goal',
       p: 'End a round with no cards, or hold the fewest when it ends. Whoever is still holding cards when everyone else is out is the Gulam Chor and takes the point.',
     },
     {
@@ -58,7 +66,11 @@ export const gulamChorGame = {
     },
     {
       h: 'Scoring',
-      p: 'The Gulam Chor gets 1 point, everyone else 0. After the chosen rounds (1, 3 or 5), fewest points wins the match.',
+      p: 'The Gulam Chor gets 1 point, everyone else 0. After the chosen rounds (1, 3 or 5), fewest points wins the match. A tied score goes to the earliest seat in table order.',
+    },
+    {
+      h: 'Endgame reveal',
+      p: 'When the round ends, the hidden card and the remaining chor hand are revealed together. During play, only hand counts and public pairs are visible.',
     },
   ],
 
@@ -89,7 +101,11 @@ export const gulamChorGame = {
       case 'open':
         return ctx.tVar('{name} discarded the J♠ and opened', {name: ctx.nameOf(ev.pid)});
       case 'chor':
-        return ctx.tVar('{name} is the Gulam Chor!', {name: ctx.nameOf(ev.pid)});
+        return ctx.v?.options?.ruleset === 'pagat'
+          ? ctx.tVar('{name} holds the odd card', {name: ctx.nameOf(ev.pid)})
+          : ctx.tVar('{name} is the Gulam Chor!', {name: ctx.nameOf(ev.pid)});
+      case 'eliminated':
+        return ctx.tVar('{name} was eliminated with the odd King', {name: ctx.nameOf(ev.pid)});
       case 'void':
         return ctx.tVar('Round voided ({reason}) — will be redealt', {reason: ev.reason});
       case 'end':
@@ -111,6 +127,7 @@ export const gulamChorGame = {
       case 'keep': return 'keep';
       case 'open': return 'discard';
       case 'chor': return 'error';
+      case 'eliminated': return 'error';
       case 'void': return 'error';
       case 'end': return 'end';
       default: return null;
@@ -365,11 +382,26 @@ export const gulamChorGame = {
     const v = ctx.v;
     const parts = [];
     if (v.chorPlayerId) {
+      const pagat = v.options?.ruleset === 'pagat';
+      const papaz = v.options?.variant === 'papaz';
+      const pagatRules = pagat || Boolean(v.options?.variant && v.options?.variant !== 'standard');
       parts.push(
         ctx.h(
           'div',
           {class: 'banner chor'},
-          ctx.h('span', {text: ctx.tVar('{name} is the Gulam Chor!', {name: ctx.nameOf(v.chorPlayerId)})}),
+          ctx.h('span', {
+            text: papaz
+              ? ctx.tVar('{name} {outcome}', {
+                  name: ctx.nameOf(v.chorPlayerId),
+                  outcome: v.options?.papazMode === 'eliminate' ? 'was eliminated with the odd King' : 'received one penalty point',
+                })
+              : pagatRules
+                ? ctx.tVar('{name} holds the odd card — {outcome}', {
+                    name: ctx.nameOf(v.chorPlayerId),
+                    outcome: v.options?.outcome === 'win' ? 'reversed: wins' : 'loses',
+                  })
+                : ctx.tVar('{name} is the Gulam Chor!', {name: ctx.nameOf(v.chorPlayerId)}),
+          }),
           v.chorHand?.length
             ? ctx.h('div', {class: 'hand'}, ...v.chorHand.map((c) => ctx.cardEl(c)))
             : null
@@ -381,7 +413,7 @@ export const gulamChorGame = {
         ctx.h(
           'div',
           {class: 'panel'},
-          ctx.h('div', {class: 'panel-title', text: 'Hidden card was'}),
+          ctx.h('div', {class: 'panel-title', text: v.options?.ruleset === 'pagat' || (v.options?.variant && v.options?.variant !== 'standard') ? 'Odd card was' : 'Hidden card was'}),
           ctx.cardEl(v.hiddenCard)
         )
       );

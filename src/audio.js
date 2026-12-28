@@ -49,16 +49,28 @@ function appendedEvents(previousView, view) {
   return after.slice(overlap);
 }
 
-export function createAudioCues({createContext, storage = globalThis.localStorage} = {}) {
+export function createAudioCues({
+  createContext,
+  storage = globalThis.localStorage,
+  unlockTimeoutMs = 1200,
+} = {}) {
   let context = null;
   let enabled = readEnabled(storage);
   let lastState = null;
   let unlockPromise = null;
+  let unlockTurn = false;
 
   function unlock() {
     if (!enabled) return Promise.resolve(false);
-    if (unlockPromise) return unlockPromise;
-    unlockPromise = (async () => {
+    // Coalesce simultaneous gestures, but never let a stalled resume() block
+    // a later gesture from trying again.
+    if (unlockPromise && unlockTurn) return unlockPromise;
+    unlockTurn = true;
+    queueMicrotask(() => {
+      unlockTurn = false;
+    });
+    let timeout = null;
+    const attempt = (async () => {
       try {
         if (!context) {
           if (createContext) {
@@ -69,15 +81,27 @@ export function createAudioCues({createContext, storage = globalThis.localStorag
             context = new AudioContextClass();
           }
         }
-        if (context.state !== 'running') await context.resume();
+        if (context.state !== 'running') {
+          const resumed = Promise.resolve(context.resume()).then(
+            () => true,
+            () => false
+          );
+          const expired = new Promise((resolve) => {
+            timeout = setTimeout(() => resolve(false), unlockTimeoutMs);
+          });
+          if (!(await Promise.race([resumed, expired]))) return false;
+        }
         return enabled && context.state === 'running';
       } catch {
         return false;
+      } finally {
+        clearTimeout(timeout);
       }
     })().finally(() => {
-      unlockPromise = null;
+      if (unlockPromise === attempt) unlockPromise = null;
     });
-    return unlockPromise;
+    unlockPromise = attempt;
+    return attempt;
   }
 
   function setEnabled(value) {

@@ -72,7 +72,7 @@ export class GameHost {
       ...timings,
     };
 
-    this.state = state ?? this.engine.setup([], {});
+    this.state = state ?? this.engine.setup([], this.engine.pagatOptions?.() ?? {});
     this.roster = new Map();
     this.nonces = new Map(); // playerId → private deal nonce (commit-reveal)
     // Promotion continues the predecessor's seq — clients drop STATE below
@@ -329,12 +329,13 @@ export class GameHost {
     // Spectators watch without consuming one of the finite seated slots.
     const isSpectator = spectator === true;
     const seatedCount = [...this.roster.values()].filter((e) => !e.spectator).length;
-    if (!isSpectator && seatedCount >= this.engine.MAX_PLAYERS) {
+    const maxPlayers = this._maxPlayers();
+    if (!isSpectator && seatedCount >= maxPlayers) {
       this._sendTo(peerId, {
         type: MSG.REJECTED,
         message: 'Table is full ({n} players)',
         code: 'full',
-        params: {n: this.engine.MAX_PLAYERS},
+        params: {n: maxPlayers},
       });
       return;
     }
@@ -456,7 +457,7 @@ export class GameHost {
     const present = [...this.roster.values()].filter(
       (e) => (e.connected || e.graceTimer) && !e.waiting
     ).length;
-    if (present < this.engine.MIN_PLAYERS) {
+    if (present < this._minPlayers()) {
       this.state.phase = 'matchOver';
       this.state.hiddenRevealed = true;
       this.state.winnerId = this._pickWinner();
@@ -467,7 +468,7 @@ export class GameHost {
   }
 
   _pickWinner() {
-    const high = this.engine.SCORE_BEST === 'high';
+    const high = (this.engine.scoreBest?.(this.state.options) ?? this.engine.SCORE_BEST) === 'high';
     let best = null;
     for (const p of this.state.players) {
       const s = this.state.scores[p] ?? 0;
@@ -656,10 +657,13 @@ export class GameHost {
 
   /** Seats = everyone connected or holding a grace-window seat (they may
    *  return); includes players who joined mid-round and were waiting. */
-  _seats() {
-    return [...this.roster.values()]
+  _seats(reset = false) {
+    const seats = [...this.roster.values()]
       .filter((e) => (e.connected || e.graceTimer) && !e.spectator)
       .map((e) => e.playerId);
+    return !reset && this.engine.participants
+      ? this.engine.participants(this.state, seats)
+      : seats;
   }
 
   /** publicView plus the commit-reveal fields: the commitment hash rides
@@ -699,10 +703,11 @@ export class GameHost {
   async startGame() {
     await this._credentialReady;
     await this._joinQueue;
-    const seats = this._seats();
-    if (seats.length < this.engine.MIN_PLAYERS) {
+    const seats = this._seats(true);
+    const minPlayers = this._minPlayers();
+    if (seats.length < minPlayers) {
       this.handlers.toast?.(
-        tVar('Need at least {n} players', {n: this.engine.MIN_PLAYERS})
+        tVar('Need at least {n} players', {n: minPlayers})
       );
       return false;
     }
@@ -728,9 +733,10 @@ export class GameHost {
     await this._credentialReady;
     await this._joinQueue;
     const seats = this._seats();
-    if (seats.length < this.engine.MIN_PLAYERS) {
+    const minPlayers = this._minPlayers();
+    if (seats.length < minPlayers) {
       this.handlers.toast?.(
-        tVar('Need at least {n} players', {n: this.engine.MIN_PLAYERS})
+        tVar('Need at least {n} players', {n: minPlayers})
       );
       return false;
     }
@@ -759,7 +765,7 @@ export class GameHost {
     if (this.state.phase !== 'matchOver') return false;
     // Same seat filter as startGame/nextRound: a disconnected player without
     // a grace seat must not be dealt into the fresh match.
-    const seats = this._seats();
+    const seats = this._seats(true);
     this.state = this.engine.setup(seats, this.state.options);
     for (const e of this.roster.values()) if (!e.spectator) e.waiting = false;
     // Must go through _afterStateChange: followers render from STATE, and a
@@ -768,9 +774,25 @@ export class GameHost {
     return true;
   }
 
+  _minPlayers() {
+    return this.engine.minPlayers?.(this.state.options) ?? this.engine.MIN_PLAYERS;
+  }
+
+  _maxPlayers() {
+    return this.engine.maxPlayers?.(this.state.options) ?? this.engine.MAX_PLAYERS;
+  }
+
   setOption(key, value) {
     if (!this.engine.OPTIONS_SCHEMA.some((o) => o.key === key)) return;
-    this.state.options[key] = String(value);
+    const next = String(value);
+    if (key === 'ruleset') {
+      const profile = next === 'pagat' && this.engine.pagatOptions
+        ? this.engine.pagatOptions()
+        : this.engine.defaultOptions();
+      this.state.options = {...profile, ruleset: next};
+    } else {
+      this.state.options[key] = next;
+    }
     this.broadcastLobby();
   }
 

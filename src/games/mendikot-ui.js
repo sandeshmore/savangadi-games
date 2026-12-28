@@ -18,7 +18,7 @@ function teamLabel(ctx, team) {
 export const mendikotGame = {
   id: MENDI.GAME_ID,
   name: MENDI.GAME_NAME,
-  tagline: '4 players · partnership',
+  tagline: '4, 6, or 8 players · Pagat partnership',
   motif: '♦',
   engine: MENDI,
 
@@ -28,11 +28,19 @@ export const mendikotGame = {
   rules: [
     {
       h: 'The goal',
-      p: 'Four players, two teams — you and the seat opposite you are partners. Thirteen cards each. The team that captures the tens wins the deal: three or four of them, or both pairs when one team takes seven or more tricks.',
+      p: 'Two equal teams with partners opposite. Four players receive thirteen cards each; the six/eight-player Pagat variant discards the four twos and deals 48 cards equally. Capture three or four tens to win, or split the tens two-and-two and take the majority of tricks. All four tens is a mendikot; all tricks is a whitewash. Pagat match ties are broken in favor of a mendikot.',
+    },
+    {
+      h: 'First deal and Dehla Pakad',
+      p: 'Pagat’s first-deal card draw can choose the dealer and split high cards against low cards, with partners opposite. Choose Dehla Pakad gathering to leave each trick in the centre until the same player wins two consecutive tricks; the final trick always gathers the accumulated pile.',
+    },
+    {
+      h: 'Dehla Pakad Kots',
+      p: 'In Dehla mode, the team with more tens wins the hand; two-and-two is tied. Taking all four tens wins a Kot, and seven consecutive hand wins also wins a Kot. Kots are the score; hand wins are tracked for the seven-hand Kot. An all-four-tens Kot by the non-dealing team passes the deal to the dealer’s partner; other results follow the source’s dealer rotation.',
     },
     {
       h: 'The play',
-      p: 'The dealer’s left-hand neighbour leads any card. Everyone must follow the led suit if they can; only when nothing fits may you play anything — and under cut trump that slack card decides trump for the whole deal.',
+      p: 'The player to the dealer’s right leads any card. Everyone must follow the led suit if they can; only when nothing fits may you play anything — and under cut trump that slack card decides trump for the whole deal.',
     },
     {
       h: 'Winning a trick',
@@ -40,11 +48,11 @@ export const mendikotGame = {
     },
     {
       h: 'Trump (hukum)',
-      p: 'Two methods are built in. Cut: play on, and the first card played when a suit cannot be followed becomes trump. Drawn: one card is shown before the deal and its suit is trump for the deal.',
+      p: 'Choose cut, drawn, or band hukum before play. Cut reveals trump on the first slack card. Drawn shows a card before the deal and returns it to the pack. Band places one card face down: version (a) reveals it on the first slack and returns it to its owner; version (b) lets a player who cannot follow suit ask for an immediate reveal, then requires them to play trump if possible. Cards played before a version-(b) reveal do not count as trump.',
     },
     {
       h: 'Scoring',
-      p: 'Three or four tens wins the deal for your team; two-and-two goes to the team with seven or more tricks. All four tens is a mendikot, and all thirteen tricks a whitewash — both are worth the teasing. The winning dealer keeps the deal; a losing dealer repeats, unless the loss was a whitewash, which passes it to the partner.',
+      p: 'Three or four tens wins the deal for your team; two-and-two goes to the team with seven or more tricks. All four tens is a mendikot, and all thirteen tricks a whitewash — both are worth the teasing. A winning dealer passes to the right; a losing dealer repeats, unless the loss was a whitewash, which passes it to the partner.',
     },
     {
       h: 'Source',
@@ -60,15 +68,47 @@ export const mendikotGame = {
 
   eventText(ev, ctx) {
     switch (ev.t) {
+      case 'seating':
+        return ctx.tVar('First draw: {dealer} deals; cards {cards}', {
+          dealer: ctx.nameOf(ev.dealer),
+          cards: (ev.cards ?? []).map((c) => `${c.rank}${c.suit}`).join(', '),
+        });
       case 'deal':
-        return ctx.tVar('Deal {n} — thirteen cards each', {n: ev.round});
+        return ev.drawnCard
+          ? ctx.tVar('Deal {n} — drawn trump {card}; returned before dealing', {
+              n: ev.round,
+              card: `${ev.drawnCard.rank}${ev.drawnCard.suit}`,
+            })
+          : ev.band
+            ? ctx.tVar('Deal {n} — band trump is face down', {n: ev.round})
+            : ctx.tVar('Deal {n} — cards dealt', {n: ev.round});
       case 'play':
         return ctx.tVar('{name} played {card}', {name: ctx.nameOf(ev.pid), card: `${ev.card.rank}${ev.card.suit}`});
       case 'trump':
-        return ctx.tVar('{name} cut the trump: {suit}', {name: ctx.nameOf(ev.pid), suit: ev.suit});
+        return ctx.tVar('{name} revealed trump: {suit}', {name: ctx.nameOf(ev.pid), suit: ev.suit});
+      case 'bandRequest':
+        return ctx.tVar('{name} asked for band trump', {name: ctx.nameOf(ev.pid)});
       case 'trick':
+        if (ev.gathered === false) return ctx.tVar('{name} won — centre pile waits', {name: ctx.nameOf(ev.pid)});
+        if (ev.gathered === true && ctx.v?.options?.gathering === 'consecutive') {
+          return ctx.tVar('{name} gathered the centre pile', {name: ctx.nameOf(ev.pid)});
+        }
         return ctx.tVar('{name} took the trick', {name: ctx.nameOf(ev.pid)});
       case 'dealEnd':
+        if (ctx.v?.options?.gathering === 'consecutive') {
+          if (ev.kot != null) {
+            return ctx.tVar('{team} won a Kot — {reason}', {
+              team: teamLabel(ctx, ev.kot),
+              reason: ev.kotReason === 'streak' ? ctx.t('seven consecutive hands') : ctx.t('all four tens'),
+            });
+          }
+          return ev.winnerTeam < 0
+            ? ctx.t('Hand tied — no hand win')
+            : ctx.tVar('{team} won the hand — {tens} tens', {
+                team: teamLabel(ctx, ev.winnerTeam),
+                tens: ev.tens[ev.winnerTeam],
+              });
+        }
         return ev.winnerTeam < 0
           ? ctx.t('Deal tied — no points')
           : ctx.tVar('{team} took the deal — {tens} tens', {
@@ -112,7 +152,7 @@ export const mendikotGame = {
       ),
       ctx.h('div', {
         class: 'muted small',
-        text: ctx.t('Four players, two teams: you and the seat opposite are partners.'),
+        text: ctx.t('Partners sit opposite. Pagat also supports six or eight players with the four twos removed.'),
       }),
     ];
   },
@@ -130,7 +170,7 @@ export const mendikotGame = {
     ) {
       return null;
     }
-    const legal = MENDI.legalCards(hand, v.leadSuit);
+    const legal = MENDI.legalCards(hand, v.leadSuit, v.bandRequest?.pid === ctx.me ? v.trump : null);
     const playable = legal.some((c) => c.rank === card.rank && c.suit === card.suit);
     return playable ? {type: 'PLAY', card: hand[index]} : null;
   },
@@ -139,8 +179,11 @@ export const mendikotGame = {
     const v = ctx.v;
     const myTurn = v.turnPlayerId === ctx.me;
     const legal = new Set(
-      MENDI.legalCards(ctx.myHand, v.leadSuit).map((c) => `${c.rank}${c.suit}`)
+      MENDI.legalCards(ctx.myHand, v.leadSuit, v.bandRequest?.pid === ctx.me ? v.trump : null)
+        .map((c) => `${c.rank}${c.suit}`)
     );
+    const canAsk = myTurn && v.options?.hukum === 'band-b' && v.bandCard && !v.bandRevealed &&
+      v.leadSuit && !ctx.myHand.some((c) => c.suit === v.leadSuit);
     const parts = [
       ctx.h(
         'div',
@@ -166,12 +209,67 @@ export const mendikotGame = {
             );
           })
         ),
+        v.options?.gathering === 'consecutive'
+          ? ctx.h('div', {
+              class: 'muted small',
+              text: ctx.tVar('Centre pile · {n} cards{last}', {
+                n: v.centre?.length ?? 0,
+                last: v.lastTrickWinner ? ctx.tVar(' · last winner {name}', {name: ctx.nameOf(v.lastTrickWinner)}) : '',
+              }),
+            })
+          : null,
+        v.seatingDraw?.length
+          ? ctx.h('div', {
+              class: 'muted small',
+              text: ctx.tVar('First draw · dealer {name} · {cards}', {
+                name: ctx.nameOf(v.players[v.dealerIdx]),
+                cards: v.seatingDraw.map((c) => `${c.rank}${c.suit}`).join(', '),
+              }),
+            })
+          : null,
         ctx.h('div', {
           class: 'muted small',
           text: v.trump
             ? ctx.tVar('Trump: {suit}', {suit: v.trump})
-            : ctx.t('Trump not yet cut — the first slack card decides it'),
-        })
+            : v.bandCard && !v.bandRevealed
+              ? ctx.t('Band trump is face down')
+              : ctx.t('Trump not yet cut — the first slack card decides it'),
+        }),
+        v.bandCard && !v.bandRevealed
+          ? ctx.h(
+              'div',
+              {class: 'drawn-trump'},
+              ctx.h('span', {class: 'card back', 'aria-label': 'Face-down band trump'}),
+              ctx.h('span', {
+                class: 'muted small',
+                text: ctx.window?.bandCard
+                  ? ctx.tVar('Your set-aside card: {card}', {card: `${ctx.window.bandCard.rank}${ctx.window.bandCard.suit}`})
+                  : ctx.t('Band trump — face down until revealed'),
+              }),
+              canAsk
+                ? ctx.h('button', {class: 'btn small', onclick: () => ctx.submit({type: 'REVEAL'})}, 'Ask for trump (b)')
+                : null
+            )
+          : null,
+        v.bandCard?.card
+          ? ctx.h(
+              'div',
+              {class: 'drawn-trump'},
+              ctx.cardEl(v.bandCard.card, 'small'),
+              ctx.h('span', {class: 'muted small', text: ctx.t('Band trump revealed; card returned to its owner')})
+            )
+          : null,
+        v.drawnTrumpCard
+          ? ctx.h(
+              'div',
+              {class: 'drawn-trump'},
+              ctx.cardEl(v.drawnTrumpCard, 'small'),
+              ctx.h('span', {
+                class: 'muted small',
+                text: ctx.t('Drawn trump — returned to the pack before the deal'),
+              })
+            )
+          : null
       ),
       ctx.h(
         'div',
@@ -183,10 +281,12 @@ export const mendikotGame = {
             {class: 'score-row'},
             ctx.h('span', {text: teamLabel(ctx, team)}),
             ctx.h('span', {
-              text: ctx.tVar('{tens} tens · {tricks} tricks', {
-                tens: v.tens[team],
-                tricks: v.tricksWon[team],
-              }),
+              text: v.options?.gathering === 'consecutive'
+                ? ctx.tVar('{kots} Kots · {hands} hands', {kots: v.kots[team], hands: v.handWins[team]})
+                : ctx.tVar('{tens} tens · {tricks} tricks', {
+                    tens: v.tens[team],
+                    tricks: v.tricksWon[team],
+                  }),
             })
           )
         )
@@ -239,13 +339,34 @@ export const mendikotGame = {
     const parts = [];
     if (v.phase === 'roundOver' && v.lastDeal) {
       const d = v.lastDeal;
-      if (d.winnerTeam < 0) {
+      if (v.options?.gathering === 'consecutive') {
+        const kot = d.kot != null;
+        parts.push(
+          ctx.h(
+            'div',
+            {class: `banner ${d.winnerTeam >= 0 ? 'win' : ''}`},
+            ctx.h('span', {
+              text: kot
+                ? ctx.tVar('{team} won a Kot — {reason}', {
+                    team: teamLabel(ctx, d.kot),
+                    reason: d.kotReason === 'streak' ? ctx.t('seven consecutive hands') : ctx.t('all four tens'),
+                  })
+                : d.winnerTeam < 0
+                  ? ctx.t('Hand tied — no hand win')
+                  : ctx.tVar('{team} won the hand — {tens} tens', {
+                      team: teamLabel(ctx, d.winnerTeam),
+                      tens: d.tens[d.winnerTeam],
+                    }),
+            })
+          )
+        );
+      } else if (d.winnerTeam < 0) {
         parts.push(
           ctx.h('div', {class: 'banner'}, ctx.h('span', {text: ctx.t('Deal tied — no points')}))
         );
       } else {
         const flavor = d.whitewash
-          ? ctx.t('Whitewash — all thirteen tricks!')
+          ? ctx.tVar('Whitewash — all {n} tricks!', {n: v.totalTricks ?? 13})
           : d.mendikot
             ? ctx.t('Mendikot — all four tens!')
             : '';

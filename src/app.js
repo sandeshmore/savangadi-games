@@ -266,7 +266,7 @@ function gameHandlers(extra = {}) {
       } else {
         pendingHand = null;
       }
-      audio.onState({view: v, seq, tableKey: session?.roomCode, game, ctx: {me: meId()}});
+      audio.onState({view: v, seq, tableKey: session?.roomCode, game, ctx: {me: meId(), v, lobby}});
       maybeRecordMatch(v);
       render();
     },
@@ -1064,7 +1064,11 @@ function audioButton() {
       onclick: async () => {
         const next = !audio.enabled;
         audio.setEnabled(next);
-        if (next && !(await audio.unlock())) audio.setEnabled(false);
+        if (next && !(await audio.unlock())) {
+          // Keep the preference on: global gesture listeners retry a
+          // suspended mobile context on the next user gesture.
+          toast('Audio is still locked — tap again to retry', 'bad');
+        }
         render();
       },
     },
@@ -1085,7 +1089,8 @@ function turnNotice() {
     if (!isHost()) return 'Waiting for the host…';
     // The header must not keep saying "waiting" once the table can start.
     const seated = (lobby?.players ?? []).filter((p) => p.connected && !p.spectator).length;
-    return seated >= game.engine.MIN_PLAYERS ? t('Ready to start') : 'Waiting for players…';
+    const minPlayers = game.engine.minPlayers?.(lobby?.options ?? view?.options ?? {}) ?? game.engine.MIN_PLAYERS;
+    return seated >= minPlayers ? t('Ready to start') : 'Waiting for players…';
   }
   return 'Waiting for the table…';
 }
@@ -1256,17 +1261,18 @@ function lobbyPanel() {
   }
   // Seated and connected only: spectators and grace-held seats don't deal.
   const seated = (lobby?.players ?? []).filter((p) => p.connected && !p.spectator).length;
+  const minPlayers = game.engine.minPlayers?.(opts ?? {}) ?? game.engine.MIN_PLAYERS;
   if (isHost()) {
     parts.push(
       h(
         'button',
         {
           class: 'btn wide',
-          disabled: seated < game.engine.MIN_PLAYERS || dealError ? '' : null,
+          disabled: seated < minPlayers || dealError ? '' : null,
           onclick: () => hostControl(() => host.startGame()),
         },
-        seated < game.engine.MIN_PLAYERS
-          ? [t('Waiting for players…'), ` (${seated}/${game.engine.MIN_PLAYERS})`]
+        seated < minPlayers
+          ? [t('Waiting for players…'), ` (${seated}/${minPlayers})`]
           : 'Start game'
       )
     );
@@ -1278,7 +1284,9 @@ function lobbyPanel() {
 
 function scorePanel() {
   const v = view;
-  const high = game.SCORE_BEST === 'high';
+  const options = v?.options ?? lobby?.options ?? {};
+  const high = (game.engine.scoreBest?.(options) ?? game.SCORE_BEST) === 'high';
+  const scoreUnit = game.engine.scoreUnit?.(options) ?? game.scoreUnit ?? 'chor';
   const rows = Object.entries(v?.scores ?? {}).sort(
     (a, b) => (high ? b[1] - a[1] : a[1] - b[1]) || a[0].localeCompare(b[0])
   );
@@ -1307,7 +1315,7 @@ function scorePanel() {
         h('span', {rawText: nameOf(pid)}),
         h('span', {
           class: s === best ? 'good-text' : '',
-          text: tVar('{score} {unit}', {score: s, unit: t(game.scoreUnit ?? 'chor')}),
+          text: tVar('{score} {unit}', {score: s, unit: t(scoreUnit)}),
         })
       )
     )
@@ -1406,6 +1414,19 @@ function lastActionStrip() {
   );
 }
 
+function mainTableScrollSnapshot() {
+  const table = document.getElementById('table-area');
+  return table ? {left: table.scrollLeft, top: table.scrollTop} : null;
+}
+
+function restoreMainTableScroll(snapshot) {
+  const table = document.getElementById('table-area');
+  if (table && snapshot) {
+    table.scrollLeft = snapshot.left;
+    table.scrollTop = snapshot.top;
+  }
+}
+
 function scrollSnapshot() {
   const counts = new Map();
   return [...app.querySelectorAll('[data-scroll-key]')].map((el) => {
@@ -1484,6 +1505,7 @@ function render() {
   const chatDraft = prevChat ? prevChat.value : null;
   const chatFocus = prevChat != null && document.activeElement === prevChat;
   const scrollPositions = scrollSnapshot();
+  const tableScroll = mainTableScrollSnapshot();
   // When our turn begins on a phone, close the chat sheet so it never
   // covers the hand and actions we need mid-turn.
   const curTurn = view?.phase === 'playing' ? view.turnPlayerId : null;
@@ -1557,6 +1579,7 @@ function render() {
   overlayShown = Boolean(sheet);
   layoutHandFans();
   restoreScrollPositions(scrollPositions);
+  restoreMainTableScroll(tableScroll);
   observeTableLayout();
 }
 

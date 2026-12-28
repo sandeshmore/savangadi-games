@@ -4,15 +4,16 @@
 
 import * as CH from '../challenge.js';
 
-const TWO_DECK_CARDS = 104;
+const BASE_DECK_CARDS = 52;
 const keyOf = (c) => c.id ?? `${c.rank}${c.suit}${c.deck ?? 1}`;
 
 /** Describe the initial two-deck deal without assuming a four-seat table. */
 function dealSize(ctx) {
   const n = ctx.v?.players?.length;
   if (!n) return '—';
-  const base = Math.floor(TWO_DECK_CARDS / n);
-  const remainder = TWO_DECK_CARDS % n;
+  const cards = BASE_DECK_CARDS * Number(ctx.v?.options?.decks ?? 2);
+  const base = Math.floor(cards / n);
+  const remainder = cards % n;
   return remainder ? `${base}–${base + 1}` : String(base);
 }
 let selected = new Set();
@@ -20,6 +21,7 @@ let selectedRound = -1;
 let selectionHandSignature = '';
 let selectionTurnKey = '';
 let claimRank = null;
+let claimCount = 1;
 
 /** Keep ephemeral selection local to the current player, hand, and rank. */
 function syncChallengeState(ctx) {
@@ -27,7 +29,7 @@ function syncChallengeState(ctx) {
   const myTurn = v.turnPlayerId === ctx.me;
   const hand = ctx.myHand ?? [];
   const handSignature = hand.map(keyOf).join('|');
-  const turnKey = `${v.round}:${v.turnPlayerId}:${ctx.me}:${ctx.isHost ? 'host' : 'client'}:${v.currentRank}`;
+  const turnKey = `${v.round}:${v.turnPlayerId}:${ctx.me}:${ctx.isHost ? 'host' : 'client'}:${v.currentRank}:${v.pendingFinal ? 'final' : ''}`;
   const turnChanged = turnKey !== selectionTurnKey;
   if (
     v.round !== selectedRound ||
@@ -40,17 +42,19 @@ function syncChallengeState(ctx) {
     selectionHandSignature = handSignature;
     selectionTurnKey = turnKey;
     selected = new Set();
+    claimCount = 1;
     // Never carry the previous player's claim choice into this turn.
     if (turnChanged || !myTurn || v.phase !== 'playing') claimRank = null;
   }
   if (claimRank == null) claimRank = v.currentRank;
+  claimCount = Math.max(1, Math.min(claimCount, Math.max(1, hand.length)));
   return {myTurn, hand};
 }
 
 export const challengeGame = {
   id: CH.GAME_ID,
   name: CH.GAME_NAME,
-  tagline: '2+ players · two decks, bluff well',
+  tagline: '2–10 players · Pagat Cheat or GameYantra house',
   motif: '♣',
   engine: CH,
 
@@ -59,24 +63,28 @@ export const challengeGame = {
 
   rules: [
     {
-      h: 'The goal',
-      p: 'Two decks are dealt as evenly as possible among 2–6 players. On your turn lay one or more cards face down and announce them as the current rank — truthfully or not. The first player to empty their hand wins the deal.',
+      h: 'Pagat Cheat profile',
+      p: 'One standard 52-card pack is dealt to 2–10 players. A random player starts, then play continues clockwise. Lay one or more cards face down claiming the next rank: Aces, Twos, … Kings, then Aces. Any player may challenge a claim. If it was honest, the challenger takes the pile; if it was a bluff, the claimant takes it. Play then continues with the player to the left of the challenged player and the next rank. The first player to empty their hand and survive a challenge of the final play wins; a caught final bluff takes the pile and play continues.',
+    },
+    {
+      h: 'GameYantra house goal',
+      p: 'Two decks are dealt as evenly as possible among 2–6 players. Lay cards face down and claim the current rank, or choose another rank under the house option. Emptying your hand makes a final claim: the next player must challenge it or accept it before the claimant wins.',
     },
     {
       h: 'Your turn',
-      p: 'Pick any cards from your hand and lay them claiming the rank on the table, or pass. The rank steps up one after every play or pass, Ace through King and back.',
+      p: 'Pick any cards from your hand and lay them claiming the rank on the table, or pass. The rank steps up one after every turn, including a challenge, Ace through King and back. “Current rank only” removes the house rank picker.',
     },
     {
       h: 'Calling a bluff',
-      p: 'The player after a claim may add cards, pass, or call “Challenge!”. Passing closes that claim; a new claim must be laid before another challenge. The claim is turned over: a caught bluffer picks up the whole pile, and an honest claim makes the caller pick it up instead.',
+      p: 'In the Pagat profile any player may challenge an open claim, including out of turn. After a call, play continues with the player to the left of the claimant and the next rank. The house profile instead lets the next player act and advances the rank on a challenge.',
     },
     {
       h: 'Counting',
       p: 'Two decks mean eight copies of every rank. Track what has been claimed and exposed — a claim of five more Kings when six are already visible is an open invitation to be called.',
     },
     {
-      h: 'Source',
-      p: 'Mechanics after GameYantra’s Challenge page: a two-deck take on the classic bluffing game known as Cheat or I Doubt It.',
+      h: 'Source and variations',
+      p: 'Pagat Cheat rules, with optional multi-pack deals, downward ranks, above-or-below claims, same-rank claims, and underclaiming. GameYantra’s two-deck house profile remains available explicitly.',
     },
   ],
 
@@ -112,7 +120,7 @@ export const challengeGame = {
               count: ev.count,
             });
       case 'out':
-        return ctx.tVar('{name} emptied their hand and takes the deal', {name: ctx.nameOf(ev.pid)});
+        return ctx.tVar('{name} survived the final claim and takes the deal', {name: ctx.nameOf(ev.pid)});
       case 'end':
         return ctx.t('Match over');
       default:
@@ -148,7 +156,7 @@ export const challengeGame = {
       ),
       ctx.h('div', {
         class: 'muted small',
-        text: ctx.t('Two decks are dealt as evenly as possible: lay cards face down and claim a rank of your choice.'),
+        text: ctx.t('Pagat uses one pack and any-player challenges. Packs, rank sequence, claim mode, and underclaiming are explicit options.'),
       }),
     ];
   },
@@ -161,6 +169,7 @@ export const challengeGame = {
       ctx.spectator ||
       v.phase !== 'playing' ||
       v.turnPlayerId !== ctx.me ||
+      v.pendingFinal ||
       !card ||
       hand[index] !== card
     ) {
@@ -168,17 +177,31 @@ export const challengeGame = {
     }
     const selectedCards = hand.filter((c) => selected.has(keyOf(c)));
     const cards = selectedCards.length && selected.has(keyOf(card)) ? selectedCards : [card];
-    return {type: 'PLAY', cards: cards.map((c) => ({...c})), rank: claimRank ?? v.currentRank};
+    const allowed = CH.claimRanks(v.options, v.currentRank, v.lastClaimedRank);
+    const rank = allowed.includes(claimRank) ? claimRank : allowed[0];
+    return {
+      type: 'PLAY',
+      cards: cards.map((c) => ({...c})),
+      rank,
+      ...(v.options?.underclaim === 'yes' ? {claimedCount: Math.min(claimCount, cards.length)} : {}),
+    };
   },
 
   playPanels(ctx) {
     const v = ctx.v;
     const {myTurn, hand} = syncChallengeState(ctx);
-    const canChallenge = myTurn && v.lastPlay && v.lastPlay.pid !== ctx.me;
+    const finalPending = Boolean(v.pendingFinal);
+    const finalCanAct = finalPending && v.options?.ruleset === 'pagat' &&
+      v.pendingFinal?.remaining?.includes(ctx.me) && v.lastPlay?.pid !== ctx.me;
+    const canChallenge = (myTurn || finalCanAct) && v.lastPlay && v.lastPlay.pid !== ctx.me;
+    const outOfTurnChallenge = !myTurn && !ctx.spectator && v.options?.ruleset === 'pagat' &&
+      v.lastPlay && v.lastPlay.pid !== ctx.me && (!finalPending || finalCanAct);
     const selCards = hand.filter((c) => selected.has(keyOf(c)));
-    // The claim rank is the player's choice; the current rank is only default.
+    // The claim rank is the player's choice under the house option.
     const hintText = () =>
-      ctx.tVar('You claim every card you lay as {rank} — face down, bluff allowed.', {rank: claimRank});
+      finalPending
+        ? ctx.t('Final claim — challenge it or accept it')
+        : ctx.tVar('You claim every card you lay as {rank} — face down, bluff allowed.', {rank: claimRank});
     // The lay button's label tracks the selection without a full re-render.
     const layText = () =>
       selected.size
@@ -195,8 +218,14 @@ export const challengeGame = {
         'div',
         {class: myTurn ? 'banner mine' : 'banner'},
         myTurn
-          ? ctx.h('span', {text: ctx.t('Your turn — lay cards, pass, or call a bluff')})
-          : ctx.h('span', {text: ctx.tVar('Waiting for {name}…', {name: ctx.nameOf(v.turnPlayerId)})})
+          ? ctx.h('span', {
+              text: finalPending
+                ? ctx.t('Final claim — challenge it or accept it')
+                : ctx.t('Your turn — lay cards, pass, or call a bluff'),
+            })
+          : finalCanAct
+            ? ctx.h('span', {text: ctx.t('Final claim — challenge it or accept it')})
+            : ctx.h('span', {text: ctx.tVar('Waiting for {name}…', {name: ctx.nameOf(v.turnPlayerId)})})
       ),
       ctx.h(
         'div',
@@ -258,7 +287,7 @@ export const challengeGame = {
               {class: 'hand', 'data-hand-fan': 'true', 'data-scroll-key': 'hand'},
               ...hand.map((c, i) => {
                 const face = ctx.cardEl(c, selected.has(keyOf(c)) ? 'sel' : '');
-                if (!myTurn) return face;
+                if (!myTurn || finalPending) return face;
                 // Direct DOM class swap keeps multi-select instant, the same
                 // trick gulamchor-ui uses; the submit re-renders after.
                 return ctx.h(
@@ -283,11 +312,11 @@ export const challengeGame = {
               class: 'muted',
               text: ctx.spectator ? 'Hands stay hidden from watchers.' : ctx.t('No cards — you went out!'),
             }),
-        myTurn
+        myTurn && !finalPending && v.options?.claimRank !== 'current'
           ? ctx.h(
               'div',
               {class: 'rank-pick', role: 'group', 'aria-label': ctx.t('Claim as')},
-              ...CH.RANKS.map((r) =>
+              ...CH.claimRanks(v.options, v.currentRank, v.lastClaimedRank).map((r) =>
                 ctx.h('button', {
                   class: `rank-chip${r === claimRank ? ' sel' : ''}`,
                   text: r,
@@ -303,30 +332,54 @@ export const challengeGame = {
               )
             )
           : null,
+        myTurn && !finalPending && v.options?.underclaim === 'yes'
+          ? ctx.h('label', {class: 'muted small'},
+              ctx.t('Claimed count'),
+              ctx.h('select', {
+                value: String(claimCount),
+                onchange: (e) => { claimCount = Number(e.target.value); refreshLay(); },
+              }, ...hand.map((_, i) => ctx.h('option', {value: String(i + 1), text: String(i + 1)})))
+            )
+          : null,
+        outOfTurnChallenge
+          ? ctx.h('button', {class: 'btn slap', onclick: () => ctx.submit({type: 'CHALLENGE'})}, ctx.t('Challenge!'))
+          : null,
+        finalCanAct && !myTurn
+          ? ctx.h('button', {class: 'btn ghost', onclick: () => ctx.submit({type: 'PASS'})}, ctx.t('Accept final claim'))
+          : null,
         myTurn
           ? ctx.h(
               'div',
               {class: 'btn-row'},
-              ctx.h(
-                'button',
-                {
-                  class: 'btn',
-                  onclick: () => {
-                    // Read the selection live: taps update the DOM and the set
-                    // without re-rendering, so the render-time closure is stale.
-                    const cards = hand.filter((c) => selected.has(keyOf(c)));
-                    if (!cards.length) return;
-                    ctx.submit({type: 'PLAY', cards, rank: claimRank});
-                    selected = new Set();
-                    refreshLay();
-                  },
-                },
-                layNode
-              ),
+              !finalPending
+                ? ctx.h(
+                    'button',
+                    {
+                      class: 'btn',
+                      onclick: () => {
+                        // Read the selection live: taps update the DOM and the set
+                        // without re-rendering, so the render-time closure is stale.
+                        const cards = hand.filter((c) => selected.has(keyOf(c)));
+                        if (!cards.length) return;
+                        const allowed = CH.claimRanks(v.options, v.currentRank, v.lastClaimedRank);
+                        const rank = allowed.includes(claimRank) ? claimRank : allowed[0];
+                        ctx.submit({
+                          type: 'PLAY',
+                          cards,
+                          rank,
+                          ...(v.options?.underclaim === 'yes' ? {claimedCount: Math.min(claimCount, cards.length)} : {}),
+                        });
+                        selected = new Set();
+                        refreshLay();
+                      },
+                    },
+                    layNode
+                  )
+                : null,
               ctx.h(
                 'button',
                 {class: 'btn ghost', onclick: () => ctx.submit({type: 'PASS'})},
-                ctx.t('Pass')
+                finalPending ? ctx.t('Accept final claim') : ctx.t('Pass')
               ),
               canChallenge
                 ? ctx.h(
@@ -354,7 +407,7 @@ export const challengeGame = {
           'div',
           {class: 'banner win'},
           ctx.h('span', {
-            text: ctx.tVar('{name} emptied their hand and takes the deal', {
+            text: ctx.tVar('{name} survived the final claim and takes the deal', {
               name: ctx.nameOf(v.lastDeal.winnerPid),
             }),
           })
