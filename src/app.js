@@ -1575,6 +1575,12 @@ function prepareHandPanel(panel, actions) {
 
 function layoutPanels(panels, {table, actions, hand, info}, {preserveBanners = false} = {}) {
   let status = '';
+  const tablePanelCount = panels.filter(
+    (panel) =>
+      panel &&
+      typeof panel !== 'string' &&
+      (panel.matches('[data-table-area]') || panel.dataset?.layout === 'table')
+  ).length;
   for (const panel of panels) {
     if (!panel) continue;
     if (typeof panel === 'string') {
@@ -1596,6 +1602,7 @@ function layoutPanels(panels, {table, actions, hand, info}, {preserveBanners = f
     const region = panel.dataset?.layout;
     if (panel.matches('[data-table-area]') || region === 'table') {
       panel.classList.add('table-group');
+      if (tablePanelCount === 1) panel.classList.add('table-wide');
       table.appendChild(panel);
     } else if (region === 'hand') {
       prepareHandPanel(panel, actions);

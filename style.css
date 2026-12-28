@@ -2650,7 +2650,8 @@ body.table-screen #table-area > .table-group {
   content-visibility: visible;
 }
 
-body.table-screen #table-area > [data-table-area]:only-child {
+/* A single public table panel spans the grid; the status strip is a sibling. */
+body.table-screen #table-area > .table-wide {
   grid-column: 1 / -1;
 }
 
