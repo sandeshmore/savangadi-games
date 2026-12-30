@@ -37,6 +37,10 @@ export const gulamChorGame = {
       p: 'Special paired packs contain matching pairs plus one odd OLD card (31 or 37 cards). Schwarzer Peter uses a 32-card pack with the black jack removed, or a special paired pack with one PETER card. Papaz Kaçtı removes three Kings from a standard deck, leaving 49 cards and one odd King; play runs anti-clockwise and offers to the right. Choose penalty points to five, or eliminate the odd-King holder until one survivor remains.',
     },
     {
+      h: 'How long a match runs',
+      p: 'Standard and Papaz elimination play lasts the chosen number of rounds. Papaz penalty play ignores the rounds selector: the match ends the moment any player reaches five odd-card points, and the fewest points at that moment wins.',
+    },
+    {
       h: 'Gulam Chor house goal',
       p: 'End a round with no cards, or hold the fewest when it ends. Whoever is still holding cards when everyone else is out is the Gulam Chor and takes the point.',
     },

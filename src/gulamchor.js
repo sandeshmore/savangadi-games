@@ -45,6 +45,8 @@ const MAX_EVENTS = 16;
 /** Safety valve: a full cycle of passes with no pair laid means the round can
  *  not progress (theoretically possible, practically never) — void it. */
 const MAX_TRANSFER_STREAK = 150;
+/** Papaz Kaçtı penalty matches end on this odd-card tally, not on a deal count. */
+const PAPAZ_TARGET = 5;
 
 export const OPTIONS_SCHEMA = [
   {
@@ -302,14 +304,15 @@ export function planDeal(players, dealerIdx, options, rng) {
   const deck = createDeck();
   let hiddenCard = null;
   if (options.opening !== 'jsade') {
-    // Pagat Old Maid removes a queen; Black Peter removes a jack. The
-    // J♠ opening instead deals all 52 and discards that card face up.
-    const pagat = pagatRules(options);
+    // Pagat Old Maid removes a queen; Black Peter a jack; Julaamchor any card.
+    // The rank follows the option alone — the ruleset only picks the defaults,
+    // so a house table that asks for a queen really does lose a queen. The J♠
+    // opening instead deals all 52 and discards that card face up.
     const wantedRank = options.hidden === 'random'
       ? null
-      : options.hidden === 'jack' || pagat
-        ? (options.hidden === 'jack' ? 'J' : 'Q')
-        : null;
+      : options.hidden === 'queen'
+        ? 'Q'
+        : 'J';
     let hideIdx;
     if (wantedRank) {
       const idxs = [];
@@ -720,9 +723,14 @@ function voidRound(state, reason) {
   finishRound(state);
 }
 
+/** Papaz penalty mode runs to PAPAZ_TARGET points, so no deal count applies. */
+function isPapazPenalty(state) {
+  return state.options.variant === 'papaz' && state.options.papazMode === 'penalty';
+}
+
 function finishRound(state) {
-  if (state.options.variant === 'papaz' && state.options.papazMode === 'penalty') {
-    if (state.players.some((p) => (state.scores[p] ?? 0) >= 5)) {
+  if (isPapazPenalty(state)) {
+    if (state.players.some((p) => (state.scores[p] ?? 0) >= PAPAZ_TARGET)) {
       state.phase = 'matchOver';
       state.winnerId = pickWinner(state);
       pushEvent(state, {t: 'end', reason: 'penalty-limit'});
@@ -768,13 +776,14 @@ export function publicView(state) {
     players: [...state.players],
     options: { ...state.options },
     round: state.round,
-    totalRounds: Number(state.options.rounds) || 1,
+    // null: a Papaz penalty match has no deal count — the target is below.
+    totalRounds: isPapazPenalty(state) ? null : Number(state.options.rounds) || 1,
     dealerIdx: state.dealerIdx,
     scores: { ...state.scores },
     eliminated: [...(state.eliminated ?? [])],
     variant: state.options.variant ?? 'standard',
     papazMode: state.options.papazMode ?? 'penalty',
-    matchTarget: state.options.variant === 'papaz' && state.options.papazMode === 'penalty' ? 5 : null,
+    matchTarget: isPapazPenalty(state) ? PAPAZ_TARGET : null,
     handCounts: Object.fromEntries(state.players.map((p) => [p, state.hands[p].length])),
     // Compact wire form: [rank, suit, suit]. A pair is two cards of one rank,
     // so the suits are the only per-card datum worth sending — ~16B/pile here
@@ -807,10 +816,3 @@ export function participants(state, seats) {
   return seats;
 }
 
-export function isOver(state) {
-  return state.phase === 'matchOver';
-}
-
-export function getWinner(state) {
-  return state.winnerId;
-}

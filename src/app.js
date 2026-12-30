@@ -23,6 +23,25 @@ const app = document.getElementById('app');
 const toastsEl = document.getElementById('toasts');
 const NAME_KEY = 'savangadi-name';
 const THEME_KEY = 'savangadi-theme';
+// The last name used on this device, and this tab's own name. Two tabs in one
+// browser profile are the standard local test (Trystero runs identity: 'none'),
+// so the name a tab types must not become the other tab's name — the roster
+// would show one player twice and hide who is who.
+const TAB_NAME_KEY = 'savangadi-tab-name';
+const readTabName = () => {
+  try {
+    return sessionStorage.getItem(TAB_NAME_KEY);
+  } catch {
+    return null; // storage disabled: fall back to the device default
+  }
+};
+const writeTabName = (name) => {
+  try {
+    sessionStorage.setItem(TAB_NAME_KEY, name);
+  } catch {
+    /* private mode: the name still lives in this render */
+  }
+};
 const CREDITS = [
   {
     title: 'Models',
@@ -587,7 +606,8 @@ function renderHome() {
     maxlength: '24',
     placeholder: 'Your name',
     'aria-label': 'Your name',
-    value: localStorage.getItem(NAME_KEY) ?? '',
+    value: readTabName() || localStorage.getItem(NAME_KEY) || '',
+    oninput: (e) => writeTabName(e.target.value),
   });
   const codeInput = h('input', {
     type: 'text',
@@ -604,7 +624,8 @@ function renderHome() {
   });
   const getName = () => {
     const n = nameInput.value.trim() || 'Player';
-    localStorage.setItem(NAME_KEY, n);
+    localStorage.setItem(NAME_KEY, n); // remember it for the next fresh tab
+    writeTabName(n); // and keep this tab on its own name
     return n;
   };
   const saved = loadSession();
@@ -1291,23 +1312,21 @@ function scorePanel() {
     (a, b) => (high ? b[1] - a[1] : a[1] - b[1]) || a[0].localeCompare(b[0])
   );
   if (!rows.length) return null; // an empty scoreboard is noise, not information
+  if (v?.phase === 'lobby') return null; // no deal yet: "Round 0" tells nobody anything
   const best = rows.length
     ? (high ? Math.max(...rows.map((r) => r[1])) : Math.min(...rows.map((r) => r[1])))
     : 0;
+  // Some matches end on a tally rather than a deal count (Papaz penalty): the
+  // engine reports totalRounds null and a matchTarget instead.
+  const noun = t(game.roundNoun ?? 'Round');
+  const title =
+    v?.matchTarget != null
+      ? tVar('{noun} {a} · to {b} points', {noun, a: v?.round ?? 0, b: v.matchTarget})
+      : tVar('{noun} {a} / {b}', {noun, a: v?.round ?? 0, b: v?.totalRounds ?? 1});
   return h(
     'div',
     {class: 'panel'},
-    h(
-      'div',
-      {
-        class: 'panel-title',
-        text: tVar('{noun} {a} / {b}', {
-          noun: t(game.roundNoun ?? 'Round'),
-          a: v?.round ?? 0,
-          b: v?.totalRounds ?? 1,
-        }),
-      }
-    ),
+    h('div', {class: 'panel-title', text: title}),
     ...rows.map(([pid, s]) =>
       h(
         'div',
@@ -1859,15 +1878,30 @@ function maybeRecordMatch(v) {
     recordedMatch = null;
     return;
   }
-  const sig = `${v.activeGameId}:${v.round}:${v.winnerId}:${JSON.stringify(v.scores)}`;
+  // The table code and the last deal's seed make this unique to one match, so a
+  // reload of this screen or the guest's tab cannot write the result again,
+  // while a repeat scoreline in a later match still gets recorded.
+  const sig = [
+    session?.roomCode ?? '',
+    v.activeGameId,
+    v.round,
+    v.winnerId,
+    JSON.stringify(v.scores),
+    v.dealSeed ?? v.dealCommit ?? '',
+  ].join(':');
   if (recordedMatch === sig) return;
   recordedMatch = sig;
-  recordMatch({
-    ts: Date.now(),
-    gameName: game.name,
-    winner: nameOf(v.winnerId),
-    standings: v.players.map((p) => ({ name: nameOf(p), score: v.scores[p] ?? 0 })),
-  });
+  // The store checks the same signature again: a reload of this screen, or the
+  // guest's tab rendering it, finds the entry already there and writes nothing.
+  recordMatch(
+    {
+      ts: Date.now(),
+      gameName: game.name,
+      winner: nameOf(v.winnerId),
+      standings: v.players.map((p) => ({name: nameOf(p), score: v.scores[p] ?? 0})),
+    },
+    sig
+  );
 }
 
 /** Table chat: bottom sheet over the table, text only, session-local. */
@@ -1967,7 +2001,7 @@ if (invite.present) {
   if (!invite.code) {
     toast('Enter the 4-character table code', 'bad');
   } else {
-    const name = saved?.name || localStorage.getItem(NAME_KEY) || 'Player';
+    const name = saved?.name || readTabName() || localStorage.getItem(NAME_KEY) || 'Player';
     joinTable(name, invite.code);
   }
 } else if (saved?.roomCode && saved?.playerId) {

@@ -24,14 +24,29 @@ let selectionTurnKey = '';
 let ui = {}; // live refs (buttons + hint) refreshed on each tap
 
 // canDeclare backtracks over hand subsets; the render hot path calls it on
-// every STATE/HAND, so memoize on the hand signature (order-independent).
-let declareCache = {key: null, value: false};
+// every STATE/HAND, so memoize on the hand signature (order-independent). A
+// handful of entries is enough: the whole hand plus the one-card-drop probe.
+const declareCache = new Map();
+function declareKey(hand, openCard, pureSequenceDown) {
+  return `${openCard?.rank}|${openCard?.suit}|${pureSequenceDown ? 1 : 0}|${hand.map((c) => c.rank + c.suit).sort().join(',')}`;
+}
+
 function declareable(hand, openCard, pureSequenceDown = false) {
-  const key = `${openCard?.rank}|${openCard?.suit}|${pureSequenceDown ? 1 : 0}|${hand.map((c) => c.rank + c.suit).sort().join(',')}`;
-  if (declareCache.key !== key) {
-    declareCache = {key, value: RU.canDeclare(hand, openCard, pureSequenceDown)};
-  }
-  return declareCache.value;
+  const key = declareKey(hand, openCard, pureSequenceDown);
+  if (declareCache.has(key)) return declareCache.get(key);
+  const value = RU.canDeclare(hand, openCard, pureSequenceDown);
+  if (declareCache.size > 8) declareCache.clear();
+  declareCache.set(key, value);
+  return value;
+}
+
+/** Index of a single selected card that can be the declare's finish discard:
+ *  everything else in hand lies in melds, so declaring drops it to the pile. */
+function finishDiscardIndex(hand, cards, openCard, pureSequenceDown) {
+  if (cards.length !== 1 || hand.length <= 1) return -1;
+  const index = hand.findIndex((c) => c === cards[0]);
+  if (index < 0) return -1;
+  return declareable(hand.filter((_, i) => i !== index), openCard, pureSequenceDown) ? index : -1;
 }
 
 function refresh() {
@@ -45,17 +60,25 @@ function refresh() {
     ui.meldBtn.disabled = !ok;
   }
   if (ui.discardBtn) ui.discardBtn.disabled = cards.length !== 1 || hand.length <= 1;
+  const finish = finishDiscardIndex(hand, cards, openCard, ui.pureSequenceDown ?? false);
+  // Declare lights for a whole hand that lies in melds, and for one selected
+  // card that can be the finish discard while the rest lies in melds.
+  if (ui.declareBtn) {
+    ui.declareBtn.disabled = !declareable(hand, openCard, ui.pureSequenceDown ?? false) && finish < 0;
+  }
   if (ui.hint) {
     ui.hint.textContent =
       hand.length === 1
         ? 'Declare or meld — the last card cannot be discarded'
         : leavesOne
           ? 'That meld leaves one card — choose another meld or discard'
-          : cards.length === 0
-            ? 'Tap cards to select a meld, or tap one to discard it'
-            : RU.isValidMeld(cards, openCard)
-              ? 'Meld ready — or discard a single card instead'
-              : 'Not a meld: sequences are 2+ in suit, sets are 2–4 of a rank';
+          : finish >= 0
+            ? 'Declare: the selected card goes to the pile, the rest lies in melds'
+            : cards.length === 0
+              ? 'Tap cards to select a meld, or tap one to discard it'
+              : RU.isValidMeld(cards, openCard)
+                ? 'Meld ready — or discard a single card instead'
+                : 'Not a meld: sequences are 2+ in suit, sets are 2–4 of a rank';
   }
 }
 
@@ -76,7 +99,7 @@ const houseRummyGame = {
     },
     {
       h: 'A turn',
-      p: 'Draw one card — from the stock or the open pile, then lay any complete melds, then discard one card. You cannot discard the card just drawn from the open pile, your last card, or leave only one card with a meld; declare when your whole hand is melded and one of your laid melds is a pure sequence, including one laid on an earlier turn. Melds are laid complete and cannot be extended later.',
+      p: 'Draw one card — from the stock or the open pile, then lay any complete melds, then discard one card. You cannot discard the card just drawn from the open pile, your last card, or leave only one card with a meld. To declare, select the card you want to throw and lay the rest: the thirteen remaining cards must lie entirely in melds, and one pure sequence — laid on this turn or an earlier one — is mandatory. Declaring without a selection melds all fourteen cards at once.',
     },
     {
       h: 'Scoring',
@@ -304,8 +327,32 @@ const houseRummyGame = {
       },
       ctx.t('Discard selected')
     );
+    const declareBtn = ctx.h(
+      'button',
+      {
+        class: 'btn slap',
+        disabled: '',
+        onclick: () => {
+          const chosen = keyedHand(hand)
+            .filter((k) => selected.has(k.key))
+            .map((k) => k.card);
+          const at = finishDiscardIndex(hand, chosen, v.openCard, pureSequenceDown);
+          if (at >= 0) {
+            ctx.submit({type: 'DECLARE', card: chosen[0], index: at, discard: chosen[0]});
+          } else if (declareable(hand, v.openCard, pureSequenceDown)) {
+            ctx.submit({type: 'DECLARE'});
+          } else {
+            return;
+          }
+          selected = new Set();
+        },
+      },
+      ctx.t('Declare!')
+    );
     ui.meldBtn = meldBtn;
     ui.discardBtn = discardBtn;
+    ui.declareBtn = declareBtn;
+    ui.pureSequenceDown = pureSequenceDown;
     ui.hint = hintNode;
 
     parts.push(
@@ -354,19 +401,7 @@ const houseRummyGame = {
               {class: 'btn-row'},
               meldBtn,
               discardBtn,
-              declareable(hand, v.openCard, pureSequenceDown)
-                ? ctx.h(
-                    'button',
-                    {
-                      class: 'btn slap',
-                      onclick: () => {
-                        ctx.submit({type: 'DECLARE'});
-                        selected = new Set();
-                      },
-                    },
-                    ctx.t('Declare!')
-                  )
-                : null
+              declareBtn
             )
           : null,
         playPhase ? hintNode : null

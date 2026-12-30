@@ -119,7 +119,7 @@ export function planDeal(players, dealerIdx, options, rng) {
   deck.forEach((card, i) => {
     hands[players[(dealerIdx + 1 + i) % n]].push(card);
   });
-  for (const pid of players) hands[pid].sort(cmpCard);
+  for (const pid of players) hands[pid].sort((a, b) => cmpCard(a, b, options));
   return { hands };
 }
 
@@ -179,8 +179,11 @@ function pushEvent(state, ev) {
   if (state.events.length > MAX_EVENTS) state.events.splice(0, state.events.length - MAX_EVENTS);
 }
 
-function cmpCard(a, b) {
-  return SUITS.indexOf(a.suit) - SUITS.indexOf(b.suit) || RANK_IDX[a.rank] - RANK_IDX[b.rank];
+/** Hand order follows the table's ace position, so an ace-high Fan Tan hand
+ *  reads 2 … K, A instead of parking the ace at the left edge. */
+function cmpCard(a, b, options = {}) {
+  const order = options.ace === 'high' ? PAGAT_RANK_IDX : RANK_IDX;
+  return SUITS.indexOf(a.suit) - SUITS.indexOf(b.suit) || order[a.rank] - order[b.rank];
 }
 
 export function startRound(state, {rng = Math.random} = {}) {

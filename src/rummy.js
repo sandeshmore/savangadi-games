@@ -376,8 +376,17 @@ export function getValidActions(state, playerId) {
       acts.push({type: 'DISCARD', playerId, card, index});
     }
   }
-  if (canDeclare(hand, openCard, hasPureSequenceDown(state, playerId, openCard))) {
-    acts.push({type: 'DECLARE', playerId});
+  const pureDown = hasPureSequenceDown(state, playerId, openCard);
+  if (canDeclare(hand, openCard, pureDown)) acts.push({type: 'DECLARE', playerId});
+  // The ordinary finish: the fourteenth card goes to the discard pile and what
+  // is left lies entirely in melds.
+  for (let index = 0; index < hand.length; index++) {
+    const card = hand[index];
+    if (state.lastOpenDraw?.card === card) continue;
+    const rest = hand.filter((_, i) => i !== index);
+    if (canDeclare(rest, openCard, pureDown)) {
+      acts.push({type: 'DECLARE', playerId, card, index, discard: card});
+    }
   }
   return acts;
 }
@@ -470,14 +479,43 @@ export function applyAction(state, action, {rng = Math.random} = {}) {
   }
 
   if (action.type === 'DECLARE') {
-    const partition = partitionDeclare(hand, openCard, hasPureSequenceDown(state, pid, openCard));
+    // A declare may carry its finish discard (the standard Indian Rummy end:
+    // fourteen cards in hand, one to the pile, thirteen lying in melds) or,
+    // as the house variant always did, meld the whole hand at once.
+    const named = action.discard ?? action.card;
+    let at = -1;
+    if (action.index !== undefined || named !== undefined) {
+      if (action.index !== undefined) {
+        if (!Number.isInteger(action.index)) return {ok: false, reason: 'bad-card'};
+        at = action.index;
+        if (!hand[at] || (named !== undefined && !sameCard(hand[at], named))) {
+          return {ok: false, reason: 'bad-card'};
+        }
+      } else {
+        at = hand.findIndex((c) => sameCard(c, named));
+      }
+      if (at < 0 || at >= hand.length) return {ok: false, reason: 'bad-card'};
+      if (hand.length <= 1) return {ok: false, reason: 'last-card'};
+      const drawn = state.lastOpenDraw?.card;
+      if (drawn && (hand[at] === drawn || (action.index === undefined && sameCard(hand[at], drawn)))) {
+        return {ok: false, reason: 'same-card'};
+      }
+    }
+    const rest = at < 0 ? hand : hand.filter((_, i) => i !== at);
+    const partition = partitionDeclare(rest, openCard, hasPureSequenceDown(state, pid, openCard));
     if (!partition) return {ok: false, reason: 'no-declare'};
+    // Melds are read out of `rest` before the discard leaves the real hand.
     state.melds[pid].push(
       ...partition.map((idxs) => {
-        const cards = idxs.map((i) => hand[i]);
+        const cards = idxs.map((i) => rest[i]);
         return {cards, pure: classifyMeld(cards, openCard).pure};
       })
     );
+    if (at >= 0) {
+      const [card] = hand.splice(at, 1);
+      state.openPile.push(card);
+      pushEvent(state, {t: 'discard', pid, card});
+    }
     state.hands[pid] = [];
     return endRound(state, pid);
   }

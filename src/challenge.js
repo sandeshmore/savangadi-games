@@ -5,7 +5,7 @@
 //
 // Pure rules module: no DOM, no network.
 
-import {createDeck, shuffle} from './cards.js';
+import {RANKS, createDeck, shuffle} from './cards.js';
 
 export const GAME_ID = 'challenge';
 export const GAME_NAME = 'Challenge';
@@ -106,7 +106,6 @@ export function validateDeal(players, options = {}) {
   return n > maximum ? `This rules profile needs at most ${maximum} players` : null;
 }
 
-export const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const MAX_EVENTS = 16;
 
 function pushEvent(state, ev) {
@@ -204,10 +203,27 @@ export function startRound(state, {rng = Math.random} = {}) {
   return state;
 }
 
-/** Legal actions for a seat: a concrete lay (truthful when possible, else a
- *  bluff), a pass, and a challenge when the claim before them is not theirs.
- *  The host's autopilot picks from exactly this list. */
-export function getValidActions(state, playerId, {rng = Math.random} = {}) {
+/** The lays the rules distinguish: each rank group in hand, whole or down to
+ *  a single card (Pagat lets you lay fewer than you hold). Linear in the hand;
+ *  the claim rank is crossed with `claimRanks`, never a subset enumeration. */
+function layGroups(hand) {
+  const byRank = new Map();
+  for (const card of hand) {
+    if (!byRank.has(card.rank)) byRank.set(card.rank, []);
+    byRank.get(card.rank).push(card);
+  }
+  const out = [];
+  for (const cards of byRank.values()) {
+    for (let n = 1; n <= cards.length; n++) out.push(cards.slice(0, n));
+  }
+  return out;
+}
+
+/** Legal actions for a seat: every concrete lay (truthful when possible, else
+ *  a bluff), a pass, and a challenge when the claim before them is not theirs.
+ *  The full set, not a sample: the host's autopilot picks from this list, so a
+ *  narrower list is a rule the table cannot actually play. */
+export function getValidActions(state, playerId) {
   if (state.phase !== 'playing') return [];
   const pagat = state.options.ruleset === 'pagat';
   const myTurn = state.turnPlayerId === playerId;
@@ -228,41 +244,23 @@ export function getValidActions(state, playerId, {rng = Math.random} = {}) {
       : [];
   }
   const hand = state.hands[playerId] ?? [];
-  const truthful = hand.filter((c) => c.rank === state.currentRank);
   const ranks = claimRanks(state.options, state.currentRank, state.lastClaimedRank);
-  let acts = [];
-  if (pagat && hand.length) {
-    const sample = truthful.length ? truthful[0] : hand[Math.floor(rng() * hand.length)];
-    const lays = truthful.length > 1 || (!truthful.length && hand.length > 1)
-      ? [[sample], truthful.length ? [...truthful] : [...hand]]
-      : [[sample]];
-    for (const lay of lays) {
-      const counts = state.options.underclaim === 'yes'
-        ? Array.from({length: lay.length}, (_, i) => i + 1)
-        : [lay.length];
-      for (const rank of ranks) {
-        for (const claimedCount of counts) {
-          acts.push({type: 'PLAY', playerId, cards: lay, rank, claimedCount});
-        }
+  const underclaim = state.options.underclaim === 'yes';
+  const acts = [];
+  for (const lay of layGroups(hand)) {
+    const counts = underclaim
+      ? Array.from({length: lay.length}, (_, i) => i + 1)
+      : [lay.length];
+    for (const rank of ranks) {
+      for (const claimedCount of counts) {
+        acts.push({type: 'PLAY', playerId, cards: lay, rank, claimedCount});
       }
     }
-  } else {
-    const lay = truthful.length
-      ? [truthful[0]]
-      : hand.length
-        ? [hand[Math.floor(rng() * hand.length)]]
-        : [];
-    acts = lay.length ? ranks.map((rank) => ({type: 'PLAY', playerId, cards: lay, rank})) : [];
   }
   acts.push({type: 'PASS', playerId});
   // Only the player after a claim may call it — the claimant is off the hook.
   if (state.lastPlay && state.lastPlay.pid !== playerId) acts.push({type: 'CHALLENGE', playerId});
   return acts;
-}
-
-/** Cards the player may lay now: any of theirs — the claim may be a bluff. */
-export function legalCards(hand) {
-  return [...hand];
 }
 
 function endDeal(state, winnerPid) {

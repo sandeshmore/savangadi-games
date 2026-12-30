@@ -302,8 +302,10 @@ function classifyRun(cards, ctx) {
   return null;
 }
 
+/** Pagat's set (trail, trio) is exactly three cards of one rank in different
+ *  suits — a fourth card of that rank is deadwood, not a wider set. */
 function classifySet(cards, ctx) {
-  if (cards.length < 3 || cards.length > 4) return null;
+  if (cards.length < 3 || cards.length > 3) return null;
   const ranks = [...new Set(cards.filter((c) => c.rank !== 'JOKER').map((c) => c.rank))];
   for (const rank of ranks) {
     const used = new Set();
@@ -389,7 +391,7 @@ function allCombinations(hand, ctx) {
     }
   }
 
-  // Sets and tanala are small enough to enumerate by subset.
+  // Sets and tanala are three cards, so they are small enough to enumerate.
   const choose = (from, size, chosen, visit) => {
     if (chosen.length === size) {
       visit(chosen);
@@ -401,9 +403,8 @@ function allCombinations(hand, ctx) {
       chosen.pop();
     }
   };
-  for (const size of [3, 4]) {
-    if (size > hand.length) continue;
-    choose(0, size, [], (idxs) => {
+  if (hand.length >= 3) {
+    choose(0, 3, [], (idxs) => {
       const cards = idxs.map((i) => hand[i]);
       const set = classifySet(cards, ctx);
       if (set) add(idxs, 'set', false, false);
@@ -746,6 +747,9 @@ export function applyAction(state, action, {rng = Math.random} = {}) {
 }
 
 export function publicView(state) {
+  if ((state.phase === 'roundOver' || state.phase === 'matchOver') && state.reconstructedPublic) {
+    return {...state.reconstructedPublic};
+  }
   const ended = state.phase === 'roundOver' || state.phase === 'matchOver';
   return {
     activeGameId: GAME_ID,

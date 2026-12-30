@@ -48,7 +48,7 @@ export const mendikotGame = {
     },
     {
       h: 'Trump (hukum)',
-      p: 'Choose cut, drawn, or band hukum before play. Cut reveals trump on the first slack card. Drawn shows a card before the deal and returns it to the pack. Band places one card face down: version (a) reveals it on the first slack and returns it to its owner; version (b) lets a player who cannot follow suit ask for an immediate reveal, then requires them to play trump if possible. Cards played before a version-(b) reveal do not count as trump.',
+      p: 'Choose cut, drawn, or band hukum before play. Cut reveals trump on the first slack card. Drawn shows a card before the deal and returns it to the pack. Band places one card face down: version (a) reveals it on the first slack and returns it to its owner; version (b) lets a player who cannot follow suit ask for an immediate reveal, then requires them to play trump if possible. Trump starts counting the moment it is revealed — a card of that suit played earlier in the same trick, or in an earlier trick, is not a trump.',
     },
     {
       h: 'Scoring',

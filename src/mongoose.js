@@ -157,9 +157,9 @@ export function getValidActions(state, playerId) {
   const t = legalTargets(state, playerId);
   if (!t.card) return [];
   const acts = [];
-  if (t.center) acts.push({type: 'PLAY', target: 'center'});
-  for (const p of t.opponents) acts.push({type: 'PLAY', target: p});
-  acts.push({type: 'PLAY', target: 'self'});
+  if (t.center) acts.push({type: 'PLAY', playerId, target: 'center'});
+  for (const p of t.opponents) acts.push({type: 'PLAY', playerId, target: p});
+  acts.push({type: 'PLAY', playerId, target: 'self'});
   return acts;
 }
 
